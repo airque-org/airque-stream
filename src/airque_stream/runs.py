@@ -60,15 +60,15 @@ def replay(cfg: Config, lines, label: str) -> dict:
     write(cfg, manifest, latest=True)
     try:
         produced = kafka_io.produce(broker, cfg.topic("raw"), messages())
+        outages = replay_statuses(sent_lines, cfg.airport.icao, cfg.source.stale_after_ms)
+        # end: where this run stops, so that checking it later does not read the records of later runs.
+        manifest.update(status="sent", sent=produced - len(ends), controls=len(ends),
+                        source_status=[event.model_dump() for event in outages],
+                        end={"raw": kafka_io.end_offsets(broker, cfg.topic("raw"))})
+        write(cfg, manifest, latest=True)
     except BaseException:   # also Ctrl-C: the messages already sent must stay attributed
         write(cfg, {**manifest, "status": "failed"}, latest=True)
         raise
-    # Where this run stops: checking it later must not read the records of later runs.
-    outages = replay_statuses(sent_lines, cfg.airport.icao, cfg.source.stale_after_ms)
-    manifest.update(status="sent", sent=produced - len(ends), controls=len(ends),
-                    source_status=[event.model_dump() for event in outages],
-                    end={"raw": kafka_io.end_offsets(broker, cfg.topic("raw"))})
-    write(cfg, manifest, latest=True)
     return manifest
 
 

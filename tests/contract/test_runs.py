@@ -70,3 +70,22 @@ def test_one_end_per_aircraft_follows_the_data(broker):
     assert (manifest["sent"], manifest["controls"]) == (synthetic.EXPECTED_RAW, synthetic.EXPECTED_CONTROLS)
     assert len({key for key, _ in ends}) == len(ends) and all(json.loads(v)["control"] == "end" for _, v in ends)
     assert [e["status"] for e in manifest["source_status"]] == ["ok", "stale", "ok"]
+
+
+def test_a_failure_after_sending_is_recorded_too(broker):
+    cfg, fake, sent = broker
+
+    def end_offsets(*_):
+        if sent:
+            raise OSError("broker gone")
+        return {0: 0}
+
+    fake.end_offsets = end_offsets
+    with pytest.raises(OSError):
+        runs.replay(cfg, synthetic.records(), "a")
+    assert sent and runs.read(cfg)["status"] == "failed"
+
+
+def test_a_run_still_sending_is_refused():
+    with pytest.raises(RuntimeError, match="sending"):
+        runs.require_sent({"run_id": "r1", "status": "sending"})
