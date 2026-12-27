@@ -80,6 +80,21 @@ def apply(cfg: Config, key: bytes, tracks: dict, line: str | None, raw_ref: str 
     return record, [record]
 
 
+def process(cfg: Config, key: bytes, items: Iterable[tuple[str, str | None]]):
+    """apply() over (line, raw_ref) pairs, yielding states, dead letters, audit records and statuses.
+
+    The one loop of run_local and stream_local. When the input ends, the held points are let out.
+    """
+    tracks: dict = {}
+    for line, raw_ref in items:
+        record, outputs = apply(cfg, key, tracks, line, raw_ref)
+        if isinstance(record, SourceStatusV1):
+            yield record
+        yield from outputs
+    for state in tracks.values():   # nothing will push the last points out
+        yield from track.flush(cfg, key, state)
+
+
 @dataclass
 class Result:
     states: list[StateV1] = field(default_factory=list)
@@ -101,24 +116,23 @@ def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None, *,
     files and the synthetic sample carry neither, so they need it.
     """
     key = key or cfg.pseudonym_key()
-    result, tracks, lines = Result(), {}, []
+    result, lines = Result(), []
     sinks = {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}
 
-    def keep(outputs):
-        for out in outputs:
-            sinks[type(out)].append(out)
+    def items():
+        for item in raw_records:
+            item, raw_ref = item if isinstance(item, tuple) else (item, None)
+            if isinstance(item, (RawV1, ControlV1)):
+                item = item.model_dump_json()
+            elif isinstance(item, dict):
+                item = json.dumps(item)
+            if run_id is not None:
+                ((_, item, _),) = stamp([item], run_id)
+            lines.append(item)
+            yield item, raw_ref
 
-    for item in raw_records:
-        item, raw_ref = item if isinstance(item, tuple) else (item, None)
-        if isinstance(item, (RawV1, ControlV1)):
-            item = item.model_dump_json()
-        elif isinstance(item, dict):
-            item = json.dumps(item)
-        if run_id is not None:
-            ((_, item, _),) = stamp([item], run_id)
-        lines.append(item)
-        keep(apply(cfg, key, tracks, item, raw_ref)[1])
-    for state in tracks.values():   # the input has ended: nothing will push the last points out
-        keep(track.flush(cfg, key, state))
+    for out in process(cfg, key, items()):
+        if type(out) in sinks:   # statuses are worked out from the lines below
+            sinks[type(out)].append(out)
     result.source_status = replay_statuses(lines, cfg.airport.icao, cfg.source.stale_after_ms)
     return result

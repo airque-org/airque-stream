@@ -37,6 +37,7 @@ class Airport(_Model):
 
 class Source(_Model):
     kind: Literal["replay", "synthetic", "live-adsbfi", "live-adsblol"]
+    path: str | None = None     # the file stream_local reads for kind: replay
     speed: float = Field(default=0, ge=0)
     stale_after_ms: int = Field(default=30_000, gt=0)
     poll_interval_s: float | None = Field(default=None, gt=0)   # live only; default depends on the source
