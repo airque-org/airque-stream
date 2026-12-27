@@ -1,0 +1,23 @@
+config_version: 1
+airport:
+  icao: EDDF
+  timezone: Europe/Berlin
+  ground: {lat: 50.0333, lon: 8.5706, radius_m: 5000}
+  air: {lat: 50.027615, lon: 8.545555, radius_m: 30000}
+source:
+  kind: live-adsblol
+  poll_interval_s: 180      # without a key: 500 requests a day
+  stale_after_ms: 400000    # longer than two polls
+rules:
+  max_disorder_ms: 2000                     # one source, polled in order: little to sort
+  max_gap_ms: {ground: 15000, air: 20000}   # also: an older position than this is dropped
+  max_step: {ground_mps: 120, air_mps: 400, tolerance_m: 25}
+privacy:
+  mode: strict
+  key_env: AIRQUE_PSEUDONYM_KEY
+kafka:
+  bootstrap: localhost:29093
+  topic_prefix: live
+storage:
+  parquet: false      # live data stays in memory
+  path: ./out

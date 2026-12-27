@@ -69,7 +69,8 @@ def validate(line: str | None, raw_ref: str | None = None) -> RawV1 | ControlV1 
         return dlq("out_of_range" if kinds <= _RANGE else "invalid_value")
     except (ValueError, RecursionError):
         return dlq("invalid_value")
-    if record.t_ms > record.received_ms + FUTURE_MS:
+    # A live point is compared with its source's clock: that one may run ahead of this machine.
+    if record.t_ms > (record.received_ms if record.now_ms is None else record.now_ms) + FUTURE_MS:
         return dlq("out_of_range")
     point = record.point
     if not point.ground and point.alt_baro_ft is None and point.geom_alt_ft is None:
