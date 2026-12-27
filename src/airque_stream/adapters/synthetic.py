@@ -1,4 +1,4 @@
-"""Invented traffic with a known number of good, broken, repeated and private records.
+"""Invented traffic with a known number of good, broken, late, repeated and private records.
 
 All identities are made up (TST callsigns, ZZ registrations, low unallocated addresses).
 """
@@ -8,15 +8,17 @@ import json
 from typing import Iterator
 
 T0 = 1_763_208_000_000   # 2025-11-15T12:00:00Z
-POINTS = 40
-EXPECTED_RAW = 142
-EXPECTED_STATES = 120
+EXPECTED_RAW = 179
+EXPECTED_STATES = 155
 EXPECTED_REASONS = {
-    "invalid_json": 1, "missing_field": 1, "invalid_value": 1, "out_of_range": 1,
+    "late": 2, "invalid_json": 1, "missing_field": 1, "invalid_value": 1, "out_of_range": 1,
     "non_icao_address": 1, "military": 1, "interesting": 1, "pia": 1, "ladd": 1, "vehicle": 1,
     "helicopter": 1, "unknown_type": 1, "non_airline_type": 1, "no_airline_callsign": 1, "tisb": 1,
     "outside_ground_fence": 1, "outside_air_fence": 1, "duplicate": 5,
 }
+EXPECTED_CONTROLS = 22
+EXPECTED_SHAPE = {"segments": 11, "stale": 1,
+                  "flags": {"position_jump": 2, "segment_gap": 2, "segment_surface": 1}}
 
 
 def _record(n, icao24, t_ms, point, **meta):
@@ -42,7 +44,7 @@ def _air(i=0, lat=50.0276):
 
 
 def records() -> Iterator[str]:
-    """JSON lines without run_id and received_ms; replay adds both."""
+    """JSON lines in arrival order, without run_id and received_ms; replay adds both."""
     n = 0
 
     def make(icao24, t_ms, point, **meta):
@@ -50,17 +52,36 @@ def records() -> Iterator[str]:
         n += 1
         return _record(n, icao24, t_ms, point, **meta)
 
-    normal = []
-    for i in range(POINTS):
+    def level(i, **changes):
+        return {**_air(0), "alt_baro_ft": 2000.0, "geom_alt_ft": None, "lon": round(8.7600 - i * 0.004, 6), **changes}
+
+    sends = []   # (arrival time in ms, order of creation, record)
+
+    def add(at, record):
+        sends.append((at, len(sends), record))
+
+    wide = {"type_code": "A359", "callsigns": ["TST202"], "registration": "ZZ-WIDE"}
+    for i in range(40):
         t = T0 + i * 2000
-        normal.append(make("00aa01", t, _air(i)))
-        normal.append(make("00aa02", t, _air(i, lat=50.0400), type_code="A359", callsigns=["TST202"],
-                           registration="ZZ-WIDE"))
-        normal.append(make("00aa03", t, _ground(i), type_code="E190", callsigns=["TST303"],
-                           registration="ZZ-RJET"))
-    lines = [json.dumps(r) for r in normal]
-    # repeated: same aircraft and time, new event
-    lines += [json.dumps({**normal[i], "event_id": f"s9{i:07d}"}) for i in range(0, 50, 10)]
+        delay = 5000 if i in (10, 20, 30) else 0   # arrives 5 s late: sorted back in, kept
+        add(t + delay, make("00aa01", t, _air(i)))
+        add(t, make("00aa02", t, _air(i, lat=50.0400), **wide))
+        add(t, make("00aa03", t, _ground(i), type_code="E190", callsigns=["TST303"], registration="ZZ-RJET"))
+        if i in (0, 7, 14, 21, 28):   # the same position again, as a new event
+            add(t + 1, make("00aa02", t, _air(i, lat=50.0400), **wide))
+    for i in (*range(5), *range(19, 24)):   # silent for 30 s: a new segment
+        add(T0 + i * 2000, make("00aa07", T0 + i * 2000, level(i, lat=50.0500)))
+    for i in range(10):                     # one position jumps away and back
+        add(T0 + i * 2000, make("00aa08", T0 + i * 2000,
+                                level(i, lat=50.0600, **({"lon": 8.5400} if i == 5 else {}))))
+    for i in range(10):                     # lift-off
+        add(T0 + i * 2000, make("00aa09", T0 + i * 2000, _ground(i) if i < 5 else
+                                level(0, lat=50.0333, lon=round(8.5600 + i * 0.0005, 6))))
+    for i in range(70, 75):                 # after a 60 s outage of the whole source
+        add(T0 + i * 2000, make("00aa01", T0 + i * 2000, level(i, lat=50.0276)))
+    for k in (1, 2):                        # more than 60 s old: too late
+        add(T0 + 150_000, make("00aa01", T0 + k, level(0)))
+    lines = [json.dumps(record) for _, _, record in sorted(sends, key=lambda x: x[:2])]
     private = [
         ("~00bb01", {}), ("00bb02", {"db_flags": 1}), ("00bb03", {"db_flags": 2}),
         ("00bb04", {"db_flags": 4}), ("00bb05", {"db_flags": 8}),

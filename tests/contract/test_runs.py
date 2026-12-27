@@ -60,4 +60,13 @@ def test_manifest_records_where_the_run_stops(broker):
     first = runs.replay(cfg, synthetic.records(), "a")
     runs.replay(cfg, synthetic.records(), "b")
     again = runs.read(cfg, first["run_id"])
-    assert (again["start"]["raw"], again["end"]["raw"]) == ({0: 0}, {0: synthetic.EXPECTED_RAW})
+    assert (again["start"]["raw"], again["end"]["raw"]) == ({0: 0}, {0: synthetic.EXPECTED_RAW + synthetic.EXPECTED_CONTROLS})
+
+
+def test_one_end_per_aircraft_follows_the_data(broker):
+    cfg, _, sent = broker
+    manifest = runs.replay(cfg, synthetic.records(), "a")
+    ends = sent[synthetic.EXPECTED_RAW:]
+    assert (manifest["sent"], manifest["controls"]) == (synthetic.EXPECTED_RAW, synthetic.EXPECTED_CONTROLS)
+    assert len({key for key, _ in ends}) == len(ends) and all(json.loads(v)["control"] == "end" for _, v in ends)
+    assert [e["status"] for e in manifest["source_status"]] == ["ok", "stale", "ok"]
