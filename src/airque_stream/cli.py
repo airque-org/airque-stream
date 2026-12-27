@@ -40,7 +40,7 @@ def cmd_replay(args):
         manifest = runs.replay(cfg, synthetic.records(), "synthetic")
     else:
         raise SystemExit("--path is required unless source.kind is synthetic")
-    print(f"sent {manifest['sent']} records as {manifest['run_id']}")
+    print(f"sent {manifest['sent']} records as {manifest['run_id']}, then {manifest['controls']} end messages")
 
 
 def cmd_sink(args):
