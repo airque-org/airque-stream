@@ -5,7 +5,7 @@ import json
 
 from pydantic import ValidationError
 
-from ..schemas import DlqV1, RawV1
+from ..schemas import ControlV1, DlqV1, RawV1
 
 REASONS = ("invalid_json", "missing_field", "invalid_value", "out_of_range")
 _RANGE = {"greater_than", "greater_than_equal", "less_than", "less_than_equal"}
@@ -34,7 +34,7 @@ def identity(line: str | None) -> tuple[str | None, str | None]:
         return None, None
 
 
-def validate(line: str | None, raw_ref: str | None = None) -> RawV1 | DlqV1:
+def validate(line: str | None, raw_ref: str | None = None) -> RawV1 | ControlV1 | DlqV1:
     """Never raises on bad input. `line` is None for an empty Kafka message."""
     raw = "" if line is None else line.encode("utf-8", "replace").decode()
     data = {}
@@ -52,6 +52,13 @@ def validate(line: str | None, raw_ref: str | None = None) -> RawV1 | DlqV1:
     except (ValueError, RecursionError):
         return dlq("invalid_json")
     data = parsed
+    if "control" in data:
+        try:
+            control = ControlV1.model_validate(data)
+            control.model_dump_json()
+        except (ValueError, RecursionError):   # ValidationError is a ValueError
+            return dlq("invalid_value")
+        return control
     try:
         record = RawV1.model_validate(data)
         record.model_dump_json()   # a lone surrogate passes validation but cannot be written

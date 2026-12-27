@@ -7,9 +7,11 @@ airport:
 source:
   kind: synthetic
   speed: 0          # 0 = as fast as possible, 1 = original speed
+  stale_after_ms: 30000
 rules:
-  max_gap_ms: {ground: 15000, air: 20000}   # Phase 2
-  max_disorder_ms: 10000                    # Phase 2
+  max_disorder_ms: 10000                    # a point this much older than the newest is still sorted in
+  max_gap_ms: {ground: 15000, air: 20000}   # a longer silence starts a new segment
+  max_step: {ground_mps: 120, air_mps: 400, tolerance_m: 25}   # a longer step is marked position_jump
 privacy:
   mode: strict
   key_env: AIRQUE_PSEUDONYM_KEY

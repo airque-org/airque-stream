@@ -1,19 +1,20 @@
-"""The five rules in order. run_local, verify and the Flink job all use screen() and finish().
+"""The rules in order. run_local, verify and the Flink job use the same screen() and track.step().
 
-Every input line ends in exactly one place, so raw = state + dlq + audit.
+Every input record ends in exactly one place, so raw = state + dlq + audit. Control messages are not
+input records.
 """
 from __future__ import annotations
 
 import json
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Iterable
 
 from ..adapters.replay import stamp
 from ..config import DEMO_KEY, Config
-from ..schemas import AuditV1, DlqV1, RawV1, StateV1
-from . import dedupe, geofence, privacy
-from .normalize import normalize
+from ..schemas import AuditV1, ControlV1, DlqV1, RawV1, SourceStatusV1, StateV1
+from . import geofence, privacy, track
+from .source_status import replay_statuses
 from .validate import identity, validate
 
 
@@ -22,11 +23,11 @@ FATAL_REASONS = ("demo_key_real_data", "internal_error")
 
 
 def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
-           demo_key: bool = False) -> RawV1 | DlqV1 | AuditV1:
-    """Stateless rules: validate, privacy, geofence. A RawV1 result goes on to finish()."""
+           demo_key: bool = False) -> RawV1 | ControlV1 | DlqV1 | AuditV1:
+    """Stateless rules: validate, privacy, geofence. RawV1 and ControlV1 results go on to the track."""
     try:
         record = validate(line, raw_ref)
-        if isinstance(record, DlqV1):
+        if isinstance(record, (DlqV1, ControlV1)):
             return record
         if demo_key and record.source != "synthetic":
             return DlqV1(run_id=record.run_id, event_id=record.event_id, reason="demo_key_real_data",
@@ -40,19 +41,20 @@ def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
         return DlqV1(run_id=run_id, event_id=event_id, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
-def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
-    """Stateful rule (dedupe, `seen` belongs to dedupe.state_key(record)) and conversion."""
-    if not dedupe.step(seen, record):
-        return AuditV1(run_id=record.run_id, event_id=record.event_id, reason="duplicate")
-    return normalize(cfg.airport, key, record)
+def apply(cfg: Config, key: bytes, tracks: dict, line: str | None, raw_ref: str | None = None):
+    """All rules for one input line. `tracks` maps track.state_key() to its TrackState.
 
-
-def apply(cfg: Config, key: bytes, seen, line: str | None, raw_ref: str | None = None):
-    """All rules for one input line. `seen` maps dedupe.state_key() to the times already kept."""
-    out = screen(cfg, line, raw_ref, demo_key=key == DEMO_KEY)
-    if isinstance(out, RawV1):
-        out = finish(cfg, key, seen[dedupe.state_key(out)], out)
-    return out
+    Returns (what screen() made of the line, the records that can be let out now).
+    """
+    record = screen(cfg, line, raw_ref, demo_key=key == DEMO_KEY)
+    if isinstance(record, ControlV1):
+        which = track.state_key(record)
+        state = tracks.pop(which, None) if record.control == "end" else tracks.get(which)
+        return record, [] if state is None else track.flush(cfg, key, state)
+    if isinstance(record, RawV1):
+        state = tracks.setdefault(track.state_key(record), track.TrackState())
+        return record, track.step(cfg, key, state, record, line)
+    return record, [record]
 
 
 @dataclass
@@ -60,6 +62,7 @@ class Result:
     states: list[StateV1] = field(default_factory=list)
     dlq: list[DlqV1] = field(default_factory=list)
     audit: list[AuditV1] = field(default_factory=list)
+    source_status: list[SourceStatusV1] = field(default_factory=list)
 
     @property
     def dropped(self) -> dict[str, int]:
@@ -75,15 +78,24 @@ def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None, *,
     files and the synthetic sample carry neither, so they need it.
     """
     key = key or cfg.pseudonym_key()
-    result, seen = Result(), defaultdict(set)
+    result, tracks, lines = Result(), {}, []
+    sinks = {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}
+
+    def keep(outputs):
+        for out in outputs:
+            sinks[type(out)].append(out)
+
     for item in raw_records:
         item, raw_ref = item if isinstance(item, tuple) else (item, None)
-        if isinstance(item, RawV1):
+        if isinstance(item, (RawV1, ControlV1)):
             item = item.model_dump_json()
         elif isinstance(item, dict):
             item = json.dumps(item)
         if run_id is not None:
             ((_, item, _),) = stamp([item], run_id)
-        out = apply(cfg, key, seen, item, raw_ref)
-        {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}[type(out)].append(out)
+        lines.append(item)
+        keep(apply(cfg, key, tracks, item, raw_ref)[1])
+    for state in tracks.values():   # the input has ended: nothing will push the last points out
+        keep(track.flush(cfg, key, state))
+    result.source_status = replay_statuses(lines, cfg.airport.icao, cfg.source.stale_after_ms)
     return result
