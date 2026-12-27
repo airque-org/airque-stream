@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Whether the source delivers. A poller also sends it as a heartbeat through raw to status.",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "control": {
+      "const": "status",
+      "default": "status",
+      "title": "Control",
+      "type": "string"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "airport": {
+      "title": "Airport",
+      "type": "string"
+    },
+    "source": {
+      "title": "Source",
+      "type": "string"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "stale",
+        "ended"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "sent_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Sent Ms"
+    },
+    "records_sent": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Records Sent"
+    },
+    "at_ms": {
+      "title": "At Ms",
+      "type": "integer"
+    },
+    "last_data_ms": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Last Data Ms"
+    },
+    "detail": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Detail"
+    }
+  },
+  "required": [
+    "run_id",
+    "airport",
+    "source",
+    "status",
+    "at_ms",
+    "last_data_ms"
+  ],
+  "title": "SourceStatusV1",
+  "type": "object"
+}

@@ -95,8 +95,12 @@ def parse_trace(data: bytes, box, start_ms: int, end_ms: int) -> list[dict]:
     return records
 
 
-def _parse(job):
-    return parse_trace(*job)
+def _parse(job) -> list[dict] | None:
+    """None for a trace that cannot be read: one bad file must not stop the whole day."""
+    try:
+        return parse_trace(*job)
+    except Exception:   # not reported in detail: the message could quote the trace
+        return None
 
 
 def _members(paths) -> Iterator[bytes]:
@@ -115,18 +119,25 @@ def cut(pattern: str, airport, start_ms: int, minutes: float, out: str | Path, w
     centre = airport.air
     box = (centre.lat, centre.lon, BOX_M / 110_540, BOX_M / (111_320 * cos(radians(centre.lat))))
     end_ms = start_ms + round(minutes * 60_000)
-    records, traces = [], 0
+    records, traces, bad = [], 0, 0
+
+    def parse(pool, batch):
+        nonlocal bad
+        for found in pool.map(_parse, batch):
+            if found is None:
+                bad += 1
+            else:
+                records.extend(found)
+
     with Pool(workers) as pool:
         batch = []
         for data in _members(paths):
             batch.append((data, box, start_ms, end_ms))
             traces += 1
             if len(batch) == BATCH:
-                for found in pool.map(_parse, batch):
-                    records += found
+                parse(pool, batch)
                 batch = []
-        for found in pool.map(_parse, batch):
-            records += found
+        parse(pool, batch)
     records.sort(key=lambda r: (r["t_ms"], r["icao24"]))
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -134,4 +145,5 @@ def cut(pattern: str, airport, start_ms: int, minutes: float, out: str | Path, w
         for number, record in enumerate(records, 1):
             # A running number: an identity-derived event_id could be reversed by brute force.
             file.write(json.dumps({"event_id": f"e{number:08d}", **record}, separators=(",", ":")) + "\n")
-    return {"traces": traces, "aircraft": len({r["icao24"] for r in records}), "records": len(records)}
+    return {"traces": traces, "aircraft": len({r["icao24"] for r in records}), "records": len(records),
+            "bad_traces": bad}
