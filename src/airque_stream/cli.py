@@ -1,4 +1,4 @@
-"""Command line: slice, replay, sink, verify, live."""
+"""Command line: slice, replay, sink, verify, live, live-verify."""
 from __future__ import annotations
 
 import argparse
@@ -81,6 +81,12 @@ def cmd_live(args):
     raise SystemExit(run_live(load_config(args.config), args.minutes))
 
 
+def cmd_live_verify(args):
+    from .live_verify import live_verify
+
+    raise SystemExit(live_verify(load_config(args.config), args.minutes))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="airque-stream")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -107,6 +113,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = command("live", cmd_live, "poll a live source into Kafka until Ctrl-C")
     sub.add_argument("--minutes", type=float, help="stop after this long (default: run until stopped)")
+
+    sub = command("live-verify", cmd_live_verify, "reconcile a live run while it runs; start it before `live`")
+    sub.add_argument("--minutes", type=float, help="fail if the run is not complete after this long")
 
     for name, function, help in (("sink", cmd_sink, "write the state of a run to Parquet"),
                                  ("verify", cmd_verify, "check the accounts of a run")):

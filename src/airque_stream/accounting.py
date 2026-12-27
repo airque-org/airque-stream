@@ -99,14 +99,15 @@ class Ledger:
         elif oid not in self._done:
             self._expected[oid] = digest, self.clock()
 
-    def output(self, topic: str, record: dict) -> None:
+    def output(self, topic: str, record: dict) -> bool:
+        """True the first time this output is seen."""
         self._forget()
         oid, digest = output_id(record), _digest(topic, record)
         known = self._done.get(oid) or self._early.get(oid)
         if known:
             self._duplicates += 1
             self._conflicts += known[0] != digest
-            return
+            return False
         self._kinds[topic] += 1
         if "reason" in record:
             self._reasons[topic][record["reason"]] += 1
@@ -114,6 +115,7 @@ class Ledger:
             self._match(oid, self._expected.pop(oid)[0], digest)
         else:
             self._early[oid] = digest, self.clock()
+        return True
 
     def _match(self, oid, expected: str, actual: str) -> None:
         self._mismatched += expected != actual
@@ -130,12 +132,16 @@ class Ledger:
     def oldest_missing_s(self) -> float:
         return self.clock() - next(iter(self._expected.values()))[1] if self._expected else 0.0
 
+    def oldest_early_s(self) -> float:
+        return self.clock() - next(iter(self._early.values()))[1] if self._early else 0.0
+
     def report(self) -> dict:
         waiting = len(self._expected)
         return {"raw": self._raw, "controls": self._controls, "state": self._kinds["state"], "dlq": self._kinds["dlq"],
                 "audit": self._kinds["audit"], "dlq_reasons": dict(self._reasons["dlq"]),
                 "audit_reasons": dict(self._reasons["audit"]), "duplicates": self._duplicates,
                 "conflicts": self._conflicts, "raw_duplicates": self._raw_duplicates,
+                "mismatched": self._mismatched,
                 # A wrong output is both: the right one is missing and this one was not expected.
                 "missing": self._mismatched + (waiting if self.remember_s is None else 0),
                 "unexpected": self._mismatched + len(self._early), "in_flight": waiting}
