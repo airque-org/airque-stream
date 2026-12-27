@@ -232,8 +232,9 @@ def check_start(cfg: Config) -> None:
 
 
 def run_live(cfg: Config, minutes: float | None = None, *, adapter: LiveAdapter | None = None,
-             sender=None, clock=time.time, sleep=time.sleep, out=print) -> int:
+             sender=None, clock=time.time, sleep=time.sleep, out=None) -> int:
     """Send LiveSession.messages() to the raw topic. Returns the exit code."""
+    out = out or (lambda line: print(line, flush=True))   # a container's stdout is a pipe
     check_start(cfg)
     adapter = adapter or LiveAdapter(cfg, clock=clock)
     sender = sender or Sender(cfg.kafka.bootstrap, cfg.topic("raw"))
