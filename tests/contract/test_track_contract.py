@@ -1,8 +1,6 @@
-"""The consumer's track rules (Airport Operations Twin), restated here and applied to our output.
+"""The track rules of a downstream replay viewer, restated here and applied to our output.
 
-Sources: AOT docs/v1-replay-contract.md; its checks/validate_v1_replay.py (validate_tracks) and
-checks/check_replay_privacy.py (ANON_ID, HEX6). Phase spec section 7 lists them. This is not the AOT
-validator: the gaps to it are in the README.
+This is not that viewer's own validator: the gaps to it are in the README.
 """
 import copy
 import re
@@ -66,7 +64,7 @@ def violations(states, airport="EDDF") -> set[str]:
             dt = b["t_ms"] - a["t_ms"]
             rule("increasing time", dt > 0)
             rule("gap", dt <= MAX_GAP_MS[a["surface"]])
-            # AOT's flat formula, with its fixed latitude.
+            # The viewer's flat formula, with its fixed latitude.
             east = (b["lon_deg"] - a["lon_deg"]) * 111_320 * cos(radians(50.0333))
             north = (b["lat_deg"] - a["lat_deg"]) * 110_540
             rule("step", hypot(east, north) <= TOLERANCE_M + MAX_SPEED_MPS[a["surface"]] * dt / 1000 + 1e-6)

@@ -1,4 +1,4 @@
-"""Inside one segment the output must satisfy the consumer's rule (Airport Operations Twin)."""
+"""Inside one segment the output must satisfy the downstream consumer's rule."""
 from math import cos, hypot, radians
 
 from airque_stream import run_local

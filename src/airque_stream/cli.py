@@ -1,4 +1,4 @@
-"""Command line: slice, replay, sink, verify, live, live-verify."""
+"""Command line: demo, slice, replay, sink, verify, live, live-verify."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,12 @@ def _start_ms(text: str) -> int:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return round(moment.timestamp() * 1000)
+
+
+def cmd_demo(args):
+    from .demo import run_demo
+
+    raise SystemExit(0 if run_demo() else 1)
 
 
 def cmd_slice(args):
@@ -102,6 +108,9 @@ def build_parser() -> argparse.ArgumentParser:
         sub.add_argument("--config", help="YAML file (default: $AIRQUE_CONFIG)")
         sub.set_defaults(function=function)
         return sub
+
+    sub = commands.add_parser("demo", help="the rules on the synthetic sample: no Docker, no network, no files")
+    sub.set_defaults(function=cmd_demo)
 
     sub = command("slice", cmd_slice, "cut an airport/time slice from an adsb.lol release")
     sub.add_argument("--input", required=True, help="glob of the tar parts")

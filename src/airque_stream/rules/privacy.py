@@ -1,7 +1,6 @@
 """Rule 2: drop every aircraft that cannot be shown to be an airline operation.
 
-The ten aircraft rules and the type tables are copied from the Airport Operations Twin
-(tools/adsblol_adapter.py, commit 6582f8434622482d7e0091b372576293e2c66773), same author.
+The ten aircraft rules and the type tables are copied from an earlier project by the same author.
 They fail closed; the first matching rule counts:
   1 non_icao_address   address starts with "~" (anonymised / non-ICAO)
   2 military           readsb dbFlags bit 1, or a state / air force callsign prefix

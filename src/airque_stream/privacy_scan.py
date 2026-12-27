@@ -1,6 +1,6 @@
 """Search public output for any real identity present in the raw input.
 
-The token rules follow the Airport Operations Twin replay privacy check: an identifier is a whole
+An identifier is a whole
 run of letters, digits, "-" or "~", and no token may look like a 6-digit hex address.
 """
 from __future__ import annotations
