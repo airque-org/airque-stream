@@ -1,20 +1,35 @@
 """Small Kafka helpers (extra: airque-stream[kafka])."""
 from __future__ import annotations
 
-from confluent_kafka import Consumer, Producer, TopicPartition
+from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
+
+
+def _common(bootstrap: str) -> dict:
+    options = {"bootstrap.servers": bootstrap}
+    if bootstrap.startswith(("localhost:", "127.0.0.1:")):
+        options["broker.address.family"] = "v4"   # the ports are published on 127.0.0.1 only
+    return options
 
 
 def consumer(bootstrap: str, group: str = "airque-stream-reader", **options) -> Consumer:
-    return Consumer({"bootstrap.servers": bootstrap, "group.id": group, "enable.auto.commit": False, **options})
+    return Consumer({**_common(bootstrap), "group.id": group, "enable.auto.commit": False, **options})
 
 
-def end_offsets(bootstrap: str, topic: str) -> dict[int, int]:
+def end_offsets(bootstrap: str, topic: str, attempts: int = 5) -> dict[int, int]:
     client = consumer(bootstrap)
     try:
-        meta = client.list_topics(topic, timeout=30).topics[topic]
-        if meta.error:
-            raise RuntimeError(f"topic {topic} is not available: {meta.error.str()}")
-        return {p: client.get_watermark_offsets(TopicPartition(topic, p), timeout=30)[1] for p in meta.partitions}
+        for attempt in range(1, attempts + 1):
+            try:
+                meta = client.list_topics(topic, timeout=30).topics[topic]
+                if meta.error:
+                    raise RuntimeError(f"topic {topic} is not available: {meta.error.str()}")
+                return {p: client.get_watermark_offsets(TopicPartition(topic, p), timeout=30)[1]
+                        for p in meta.partitions}
+            except KafkaException:
+                # librdkafka may drop the bootstrap connection right after the first metadata reply.
+                if attempt == attempts:
+                    raise
+                client.poll(0.5)
     finally:
         client.close()
 
@@ -52,7 +67,7 @@ def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int,
 
 def produce(bootstrap: str, topic: str, messages) -> int:
     """Send (key, value) pairs and wait until the broker has acknowledged all of them."""
-    producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 50, "enable.idempotence": True})
+    producer = Producer({**_common(bootstrap), "linger.ms": 50, "enable.idempotence": True})
     failed, count = [], 0
 
     def done(error, _message):

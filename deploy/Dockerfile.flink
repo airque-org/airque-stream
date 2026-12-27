@@ -12,5 +12,9 @@ RUN python3 -m venv /opt/pyflink \
  && JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 /opt/pyflink/bin/pip install --no-cache-dir "apache-flink==${PYFLINK}"
 RUN curl -fsSL -o /opt/flink/lib/flink-sql-connector-kafka-${KAFKA_CONNECTOR}.jar \
     https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/${KAFKA_CONNECTOR}/flink-sql-connector-kafka-${KAFKA_CONNECTOR}.jar
+COPY pyproject.toml README.md /opt/airque/
+COPY src /opt/airque/src
+COPY deploy/run_job.py /opt/airque/run_job.py
+RUN /opt/pyflink/bin/pip install --no-cache-dir /opt/airque
 ENV PATH="/opt/pyflink/bin:${PATH}"
 USER flink

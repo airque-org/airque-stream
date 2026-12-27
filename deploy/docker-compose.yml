@@ -1,11 +1,19 @@
 name: airque-stream
 
+x-airque-env: &airque-env
+  AIRQUE_CONFIG: /app/configs/${AIRQUE_CONFIG_FILE:-eddf-synthetic.yaml}
+  AIRQUE_KAFKA_BOOTSTRAP: kafka:9092
+  AIRQUE_PSEUDONYM_KEY: ${AIRQUE_PSEUDONYM_KEY:-}
+
 x-flink: &flink
   build:
     context: ..
     dockerfile: deploy/Dockerfile.flink
   image: airque-stream-flink:0.1.0
+  volumes:
+    - ../configs:/app/configs:ro
   environment:
+    <<: *airque-env
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       taskmanager.numberOfTaskSlots: 2
@@ -31,11 +39,24 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_RETENTION_HOURS: 24
     healthcheck:
       test: /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
       interval: 5s
       timeout: 10s
       retries: 30
+
+  topics:
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for name in raw state dlq audit; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic adsb.$$name.v1 --partitions 1 --replication-factor 1
+        done
 
   jobmanager:
     <<: *flink
@@ -47,3 +68,35 @@ services:
     <<: *flink
     command: taskmanager
     depends_on: [jobmanager]
+
+  submit:
+    <<: *flink
+    depends_on:
+      topics: {condition: service_completed_successfully}
+      jobmanager: {condition: service_started}
+      taskmanager: {condition: service_started}
+    command:
+      - bash
+      - -ec
+      - |
+        until jobs=$$(flink list -m jobmanager:8081 2>/dev/null); do sleep 2; done
+        if echo "$$jobs" | grep -q 'airque-stream-etl (RUNNING)'; then
+          echo "job already running"
+        else
+          flink run -d -m jobmanager:8081 -py /opt/airque/run_job.py
+        fi
+
+  demo:
+    profiles: [demo]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.app
+    image: airque-stream-app:0.1.0
+    depends_on:
+      submit: {condition: service_completed_successfully}
+    environment: *airque-env
+    working_dir: /app
+    volumes:
+      - ../configs:/app/configs:ro
+      - ../out:/app/out
+      - ${AIRQUE_DATA_DIR:-../data}:/app/data:ro
