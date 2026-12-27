@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 from collections import Counter
 from pathlib import Path
@@ -16,16 +17,19 @@ from .rules.pipeline import FATAL_REASONS
 
 OUTPUTS = ("state", "dlq", "audit")
 VOLATILE = ("received_ms",)
+RAW_REF = re.compile(r"raw-([0-9]+)-([0-9]+)")
 
 
-def _belongs(record: dict, name: str, run_id: str, raw_start: dict) -> bool:
+def _belongs(record: dict, name: str, run_id: str, raw_start: dict, raw_end: dict | None = None) -> bool:
     if record.get("run_id") == run_id:
         return True
     # A line that was not JSON carries no run_id: it is ours if its raw offset is after the start.
-    if name != "dlq" or record.get("run_id") is not None or not record.get("raw_ref"):
+    found = RAW_REF.fullmatch(str(record.get("raw_ref")))
+    if name != "dlq" or record.get("run_id") is not None or not found:
         return False
-    _, partition, offset = record["raw_ref"].split("-")
-    return int(offset) >= raw_start.get(int(partition), 0)
+    partition, offset = int(found[1]), int(found[2])
+    end = float("inf") if raw_end is None else raw_end.get(partition, 0)
+    return raw_start.get(partition, 0) <= offset < end
 
 
 def collect(stream, names: dict[str, str], manifest: dict, timeout: float, clock=time.time) -> dict:
@@ -35,13 +39,14 @@ def collect(stream, names: dict[str, str], manifest: dict, timeout: float, clock
     result carries "short": the number of records that did get an output.
     """
     run_id, raw_start = manifest["run_id"], manifest["start"]["raw"]
+    raw_end = manifest.get("end", {}).get("raw")
     data = {name: [] for name in (*OUTPUTS, "state_keys")}
     seen, complete_at, deadline = set(), None, clock() + timeout
     for message in stream:
         if message:
             topic, key, value = message
             name, record = names[topic], json.loads(value)
-            if _belongs(record, name, run_id, raw_start):
+            if _belongs(record, name, run_id, raw_start, raw_end):
                 data[name].append(record)
                 seen.add(output_id(record))
                 if name == "state":
@@ -66,9 +71,8 @@ def read_run(cfg: Config, manifest: dict, timeout: float = 120) -> dict[str, lis
     stream = kafka_io.follow(broker, {topic: start[name] for topic, name in names.items()})
     data = collect(stream, names, manifest, timeout)
     stream.close()
-    topic = cfg.topic("raw")
     data["raw"] = [(value, f"raw-{p}-{o}") for p, o, _, value in
-                   kafka_io.read_range(broker, topic, start["raw"], kafka_io.end_offsets(broker, topic))]
+                   kafka_io.read_range(broker, cfg.topic("raw"), start["raw"], manifest["end"]["raw"])]
     return data
 
 
@@ -147,7 +151,7 @@ def table(report: dict) -> str:
 def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict:
     from .sink import parquet_path
 
-    manifest = runs.read(cfg, run_id)
+    manifest = runs.require_sent(runs.read(cfg, run_id))
     data = read_run(cfg, manifest, timeout)
     path = parquet_path(cfg, manifest["run_id"])
     rows = None

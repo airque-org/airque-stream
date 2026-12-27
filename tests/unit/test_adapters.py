@@ -62,3 +62,11 @@ def test_slice_reads_split_tar_and_attaches_whole_trace_facts(tmp_path):
     assert ground["meta"]["callsigns"] == ["TST900"] and ground["meta"]["category"] == "A3"
     assert ground["point"]["ground"] and ground["event_id"] == "e00000001"
     assert air["point"]["alt_baro_ft"] == 1000 and air["point"]["geom_alt_ft"] == 1200
+
+
+def test_run_local_stamps_lines_that_have_no_run_id():
+    cfg = load_config(CONFIGS / "eddf-synthetic.yaml")
+    assert not run_local(cfg, synthetic.records()).states
+    result = run_local(cfg, synthetic.records(), run_id="demo")
+    assert len(result.states) == synthetic.EXPECTED_STATES
+    assert {s.run_id for s in result.states} == {"demo"}

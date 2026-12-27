@@ -59,7 +59,7 @@ def sink(cfg: Config, run_id: str | None = None, timeout: float = 120) -> tuple[
 
     if not cfg.storage.parquet:
         return None
-    manifest = runs.read(cfg, run_id)
+    manifest = runs.require_sent(runs.read(cfg, run_id))
     data = read_run(cfg, manifest, timeout)
     if "short" in data:
         raise TimeoutError(f"only {data['short']} / {manifest['sent']} records have an output: not writing Parquet")

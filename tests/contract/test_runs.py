@@ -1,0 +1,63 @@
+"""Replay checks its input first and always leaves a manifest, without a broker."""
+import json
+import sys
+import types
+
+import pytest
+
+from airque_stream import runs
+from airque_stream.adapters import synthetic
+from airque_stream.config import ConfigError
+
+from test_verify import CFG
+
+
+@pytest.fixture
+def broker(monkeypatch, tmp_path):
+    sent = []
+
+    def produce(_bootstrap, _topic, messages):
+        batch = list(messages)
+        sent.extend(batch)
+        return len(batch)
+
+    fake = types.SimpleNamespace(end_offsets=lambda *_: {0: 0}, produce=produce)
+    monkeypatch.setitem(sys.modules, "airque_stream.kafka_io", fake)
+    monkeypatch.setattr("airque_stream.kafka_io", fake, raising=False)
+    cfg = CFG.model_copy(update={"storage": CFG.storage.model_copy(update={"path": str(tmp_path)})})
+    return cfg, fake, sent
+
+
+def test_demo_key_sends_nothing_from_a_mixed_file(broker):
+    cfg, _, sent = broker
+    real = json.dumps({"source": "adsb.lol"})
+    with pytest.raises(ConfigError):
+        runs.replay(cfg, [*synthetic.records(), real], "mixed")
+    assert not sent
+
+
+def test_manifest_is_sent_then_reading_it_again_keeps_last(broker):
+    cfg, _, _ = broker
+    first = runs.replay(cfg, synthetic.records(), "a")
+    second = runs.replay(cfg, synthetic.records(), "b")
+    assert runs.require_sent(runs.read(cfg))["sent"] == synthetic.EXPECTED_RAW
+    runs.write(cfg, first)
+    assert runs.read(cfg)["run_id"] == second["run_id"]
+
+
+def test_failed_replay_is_recorded_and_refused(broker):
+    cfg, fake, _ = broker
+    fake.produce = lambda *_: 1 / 0
+    with pytest.raises(ZeroDivisionError):
+        runs.replay(cfg, synthetic.records(), "a")
+    with pytest.raises(RuntimeError, match="failed"):
+        runs.require_sent(runs.read(cfg))
+
+
+def test_manifest_records_where_the_run_stops(broker):
+    cfg, fake, sent = broker
+    fake.end_offsets = lambda *_: {0: len(sent)}
+    first = runs.replay(cfg, synthetic.records(), "a")
+    runs.replay(cfg, synthetic.records(), "b")
+    again = runs.read(cfg, first["run_id"])
+    assert (again["start"]["raw"], again["end"]["raw"]) == ({0: 0}, {0: synthetic.EXPECTED_RAW})

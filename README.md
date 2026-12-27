@@ -76,9 +76,11 @@ pip install -e ".[kafka]"   # plus StateConsumer, replay, verify
 
 ```python
 from airque_stream import load_config, run_local
+from airque_stream.adapters.replay import read_lines
 
 cfg = load_config("configs/eddf.yaml")        # key from $AIRQUE_PSEUDONYM_KEY
-result = run_local(cfg, raw_json_lines)       # the same rules Flink runs
+# The same rules Flink runs. Slice files carry no run_id, so give one.
+result = run_local(cfg, read_lines("data/eddf.jsonl.gz"), run_id="demo")
 print(len(result.states), len(result.dlq), result.dropped)
 ```
 
@@ -117,6 +119,10 @@ observation after a gap, and dropping it would remove much of the ground track.
 - One partition, parallelism 1. No live sources, no SSE bridge.
 - `phase` is always `unknown`; `height_normal_m` is always null. Heights are source heights.
 - One replay at a time: dead letters without a readable `run_id` are attributed by topic offset.
+- `verify` and `sink` accept only runs whose replay finished. Manifests written by an older version
+  have no status: replay again.
+- The job is submitted only when none of that name exists. One that is restarting or failing makes
+  `submit` exit with an error; wait for it, or cancel it, then run again.
 - After editing a config file, run `down` before the next run; a running job keeps the old values.
 - On Linux the files in `out/` are owned by root.
 - CI runs unit and contract tests, byte-compiles the sources, scans for paths and checks the compose

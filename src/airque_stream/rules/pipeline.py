@@ -9,11 +9,12 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Iterable
 
+from ..adapters.replay import stamp
 from ..config import DEMO_KEY, Config
 from ..schemas import AuditV1, DlqV1, RawV1, StateV1
 from . import dedupe, geofence, privacy
 from .normalize import normalize
-from .validate import validate
+from .validate import identity, validate
 
 
 # Either of these in a run means a program or setup error; verify fails on them.
@@ -35,7 +36,8 @@ def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
             return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
         return record
     except Exception:   # one bad record must not stop the job
-        return DlqV1(run_id=None, event_id=None, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
+        run_id, event_id = identity(line)
+        return DlqV1(run_id=run_id, event_id=event_id, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
 def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
@@ -65,8 +67,13 @@ class Result:
         return dict(sorted(Counter(r.reason for r in (*self.dlq, *self.audit)).items()))
 
 
-def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None) -> Result:
-    """Apply the rules in-process. Items are JSON lines, (line, raw_ref) pairs, dicts or RawV1 objects."""
+def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None, *,
+              run_id: str | None = None) -> Result:
+    """Apply the rules in-process. Items are JSON lines, (line, raw_ref) pairs, dicts or RawV1 objects.
+
+    With run_id, every item is first stamped with it and with received_ms, as a replay does. Slice
+    files and the synthetic sample carry neither, so they need it.
+    """
     key = key or cfg.pseudonym_key()
     result, seen = Result(), defaultdict(set)
     for item in raw_records:
@@ -75,6 +82,8 @@ def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None) -> R
             item = item.model_dump_json()
         elif isinstance(item, dict):
             item = json.dumps(item)
+        if run_id is not None:
+            ((_, item, _),) = stamp([item], run_id)
         out = apply(cfg, key, seen, item, raw_ref)
         {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}[type(out)].append(out)
     return result
