@@ -1,4 +1,6 @@
-"""Draw the kept tracks around the airport as a PNG (pip install ".[plot]"; with --parquet, also parquet).
+"""Draw the kept tracks around the airport as a PNG.
+
+Install: pip install ".[plot]" for the synthetic sample, pip install ".[plot,parquet]" for --parquet.
 
 Only states are drawn, so nothing about a dropped record can show. No aircraft is labelled, and there
 is no base map. A line joins two points only if they share a segment_id.
@@ -28,7 +30,10 @@ def read_states(parquet: str | None, cfg) -> list[dict]:
         if cfg.source.kind != "synthetic":
             raise SystemExit("without --parquet only the synthetic sample can be drawn")
         return [state.model_dump() for state in stream_local(cfg)]
-    import pyarrow.parquet as pq
+    try:
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise SystemExit('--parquet needs pyarrow: pip install ".[plot,parquet]"') from None
 
     return pq.read_table(parquet).to_pylist()
 
