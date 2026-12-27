@@ -1,0 +1,15 @@
+__pycache__/
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+# real data and run outputs never enter git
+data/
+out/
+*.jsonl
+*.jsonl.gz
+*.parquet
+*.tar
+*.tar.*
+.env
