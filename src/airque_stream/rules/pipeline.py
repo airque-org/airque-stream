@@ -1,9 +1,10 @@
-"""The five rules in order. run_local and the Flink job both call screen() and finish().
+"""The five rules in order. run_local, verify and the Flink job all use screen() and finish().
 
 Every input line ends in exactly one place, so raw = state + dlq + audit.
 """
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Iterable
@@ -44,6 +45,14 @@ def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
     return normalize(cfg.airport, key, record)
 
 
+def apply(cfg: Config, key: bytes, seen, line: str | None, raw_ref: str | None = None):
+    """All rules for one input line. `seen` maps dedupe.state_key() to the times already kept."""
+    out = screen(cfg, line, raw_ref, demo_key=key == DEMO_KEY)
+    if isinstance(out, RawV1):
+        out = finish(cfg, key, seen[dedupe.state_key(out)], out)
+    return out
+
+
 @dataclass
 class Result:
     states: list[StateV1] = field(default_factory=list)
@@ -57,17 +66,15 @@ class Result:
 
 
 def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None) -> Result:
-    """Apply the rules in-process. Items are JSON lines, dicts or RawV1 objects."""
+    """Apply the rules in-process. Items are JSON lines, (line, raw_ref) pairs, dicts or RawV1 objects."""
     key = key or cfg.pseudonym_key()
     result, seen = Result(), defaultdict(set)
     for item in raw_records:
+        item, raw_ref = item if isinstance(item, tuple) else (item, None)
         if isinstance(item, RawV1):
             item = item.model_dump_json()
         elif isinstance(item, dict):
-            import json
             item = json.dumps(item)
-        out = screen(cfg, item, demo_key=key == DEMO_KEY)
-        if isinstance(out, RawV1):
-            out = finish(cfg, key, seen[dedupe.state_key(out)], out)
+        out = apply(cfg, key, seen, item, raw_ref)
         {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}[type(out)].append(out)
     return result

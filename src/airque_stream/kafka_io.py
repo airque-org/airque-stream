@@ -34,8 +34,29 @@ def end_offsets(bootstrap: str, topic: str, attempts: int = 5) -> dict[int, int]
         client.close()
 
 
-def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int, int], timeout=120) -> list[str]:
-    """Message values between two sets of offsets."""
+def _text(data: bytes | None) -> str | None:
+    return None if data is None else data.decode("utf-8", "replace")
+
+
+def follow(bootstrap: str, start: dict[str, dict[int, int]]):
+    """Yield (topic, key, value) from the given offsets for ever, and None when nothing is waiting."""
+    client = consumer(bootstrap)
+    try:
+        client.assign([TopicPartition(topic, p, o) for topic, offsets in start.items() for p, o in offsets.items()])
+        while True:
+            message = client.poll(0.2)
+            if message is None:
+                yield None
+            elif message.error():
+                raise RuntimeError(message.error().str())
+            else:
+                yield message.topic(), _text(message.key()), _text(message.value())
+    finally:
+        client.close()
+
+
+def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int, int], timeout=120) -> list[tuple]:
+    """(partition, offset, key, value) of the messages between two sets of offsets."""
     wanted = {p: end[p] for p in end if end[p] > start.get(p, 0)}
     if not wanted:
         return []
@@ -57,8 +78,7 @@ def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int,
             if partition not in wanted:
                 continue
             if message.offset() < wanted[partition]:
-                value = message.value()
-                values.append(None if value is None else value.decode("utf-8", "replace"))
+                values.append((partition, message.offset(), _text(message.key()), _text(message.value())))
             if message.offset() >= wanted[partition] - 1:
                 del wanted[partition]
         return values

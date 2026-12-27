@@ -57,10 +57,11 @@ def cmd_verify(args):
     print(verify.table(report))
     print(f"seconds from replay start to complete : {report['seconds']}")
     print(f"privacy scan (state{'' if report['parquet_rows'] is None else ' + parquet'}) : {report['leaks']}")
+    print(f"duplicates removed: {report['duplicates']}, conflicts: {report['conflicts']}")
     print(f"same result as an earlier run of this input : {report['matches_earlier_run']}")
     if report["failures"]:
         raise SystemExit("FAIL: " + "; ".join(report["failures"]))
-    print("PASS: accounts balance, Flink state == run_local state, no identity found")
+    print("PASS: accounts balance, every output equals run_local, no identity found")
 
 
 def build_parser() -> argparse.ArgumentParser:
