@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import runs
 from .accounting import dedupe_output
-from .config import Config
+from .config import Config, ConfigError
 from .schemas import StateV1
 
 
@@ -57,6 +57,8 @@ def write_parquet(states: list[dict], path: Path) -> int:
 def sink(cfg: Config, run_id: str | None = None, timeout: float = 120) -> tuple[Path, int] | None:
     from .verify import read_run
 
+    if cfg.source.kind.startswith("live-"):
+        raise ConfigError("live data is never written to Parquet")
     if not cfg.storage.parquet:
         return None
     manifest = runs.require_sent(runs.read(cfg, run_id))

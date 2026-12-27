@@ -86,6 +86,16 @@ def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int,
         client.close()
 
 
+def topic_settings(bootstrap: str, topics: list[str]) -> dict[str, dict[str, str]]:
+    """The configuration each topic really has."""
+    from confluent_kafka.admin import AdminClient, ConfigResource
+
+    futures = AdminClient(_common(bootstrap)).describe_configs(
+        [ConfigResource(ConfigResource.Type.TOPIC, topic) for topic in topics])
+    return {resource.name: {name: entry.value for name, entry in future.result(timeout=30).items()}
+            for resource, future in futures.items()}
+
+
 def produce(bootstrap: str, topic: str, messages) -> int:
     """Send (key, value) pairs and wait until the broker has acknowledged all of them."""
     producer = Producer({**_common(bootstrap), "linger.ms": 50, "enable.idempotence": True})

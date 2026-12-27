@@ -89,11 +89,11 @@ class Config(_Model):
     bridge: Bridge = Bridge()
 
     @model_validator(mode="after")
-    def _phase_one(self):
-        if self.source.kind == "live-adsbfi" and self.storage.parquet:
-            raise ValueError("live-adsbfi must not be written to parquet: storage is not licensed")
-        if self.source.kind.startswith("live-"):
-            raise ValueError("live sources are not implemented yet (Phase 2)")
+    def _checks(self):
+        # Live data stays in memory: its own topics, never a file.
+        if self.source.kind.startswith("live-") and (
+                not self.kafka.topic_prefix.startswith("live") or self.storage.parquet):
+            raise ValueError("a live source needs a topic_prefix starting with 'live' and storage.parquet: false")
         if self.privacy.mode != "strict":
             raise ValueError("privacy.mode 'internal' is not implemented yet (Phase 2)")
         if self.bridge.enabled:
