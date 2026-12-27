@@ -3,5 +3,8 @@
 Only the names below are a stable interface.
 """
 from .config import load_config
+from .rules.pipeline import run_local
+from .rules.privacy import exclusion_reason
+from .schemas import StateV1
 
-__all__ = ["load_config"]
+__all__ = ["load_config", "run_local", "StateV1", "exclusion_reason"]

@@ -1,0 +1,62 @@
+"""The five rules in order. run_local and the Flink job both call screen() and finish().
+
+Every input line ends in exactly one place, so raw = state + dlq + audit.
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from typing import Iterable
+
+from ..config import Config
+from ..schemas import AuditV1, DlqV1, RawV1, StateV1
+from . import dedupe, geofence, privacy
+from .normalize import normalize
+from .validate import validate
+
+
+def screen(cfg: Config, line: str) -> RawV1 | DlqV1 | AuditV1:
+    """Stateless rules: validate, privacy, geofence. A RawV1 result goes on to finish()."""
+    record = validate(line)
+    if isinstance(record, DlqV1):
+        return record
+    reason = privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
+    if reason:
+        return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
+    return record
+
+
+def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
+    """Stateful rule (dedupe, `seen` belongs to dedupe.state_key(record)) and conversion."""
+    if not dedupe.step(seen, record):
+        return AuditV1(run_id=record.run_id, event_id=record.event_id, reason="duplicate")
+    return normalize(cfg.airport, key, record)
+
+
+@dataclass
+class Result:
+    states: list[StateV1] = field(default_factory=list)
+    dlq: list[DlqV1] = field(default_factory=list)
+    audit: list[AuditV1] = field(default_factory=list)
+
+    @property
+    def dropped(self) -> dict[str, int]:
+        """Count per reason, dead letters and intentional drops together."""
+        return dict(sorted(Counter(r.reason for r in (*self.dlq, *self.audit)).items()))
+
+
+def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None) -> Result:
+    """Apply the rules in-process. Items are JSON lines, dicts or RawV1 objects."""
+    key = key or cfg.pseudonym_key()
+    result, seen = Result(), defaultdict(set)
+    for item in raw_records:
+        if isinstance(item, RawV1):
+            item = item.model_dump_json()
+        elif isinstance(item, dict):
+            import json
+            item = json.dumps(item)
+        out = screen(cfg, item)
+        if isinstance(out, RawV1):
+            out = finish(cfg, key, seen[dedupe.state_key(out)], out)
+        {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}[type(out)].append(out)
+    return result
