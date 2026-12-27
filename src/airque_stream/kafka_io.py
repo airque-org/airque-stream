@@ -55,6 +55,30 @@ def follow(bootstrap: str, start: dict[str, dict[int, int]]):
         client.close()
 
 
+def follow_end(bootstrap: str, topics: dict[str, str]):
+    """Follow {topic: name} from their ends as of now. Yields (name, partition, offset, key, value),
+    and None when nothing is waiting. Data that expired before it was read is an error, not a gap."""
+    offsets = [TopicPartition(topic, p, o) for topic in topics for p, o in end_offsets(bootstrap, topic).items()]
+    client = consumer(bootstrap, **{"auto.offset.reset": "error"})
+    client.assign(offsets)
+
+    def messages():
+        try:
+            while True:
+                message = client.poll(0.2)
+                if message is None:
+                    yield None
+                elif message.error():
+                    raise RuntimeError(message.error().str())
+                else:
+                    yield (topics[message.topic()], message.partition(), message.offset(),
+                           _text(message.key()), _text(message.value()))
+        finally:
+            client.close()
+
+    return messages()
+
+
 def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int, int], timeout=120) -> list[tuple]:
     """(partition, offset, key, value) of the messages between two sets of offsets."""
     wanted = {p: end[p] for p in end if end[p] > start.get(p, 0)}

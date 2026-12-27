@@ -45,14 +45,22 @@ def _strings(value):
             yield from _strings(item)
 
 
-def leaks(raw_lines, public_records) -> dict[str, int]:
-    """Count of leaked identifiers per kind. Real values are never returned or printed."""
-    tokens = set()
+def tokens(public_records) -> set[str]:
+    """The lower-case tokens of public records."""
+    found = set()
     for record in public_records:
         for value in _strings(record):
             # The pseudonym's own tail must not be compared with registrations or addresses.
-            tokens.update(t.lower() for t in re.findall(r"[A-Za-z0-9~-]+", ANON_ID.sub(" ", value)))
-    tokens |= {part for t in tokens for part in t.split("-")}
-    found = {kind: len(values & tokens) for kind, values in identifiers(raw_lines).items()}
-    found["hex6_shaped_tokens"] = sum(bool(HEX6.fullmatch(t)) for t in tokens)
+            found.update(t.lower() for t in re.findall(r"[A-Za-z0-9~-]+", ANON_ID.sub(" ", value)))
+    return found | {part for t in found for part in t.split("-")}
+
+
+def count(identities: dict[str, set[str]], public_tokens: set[str]) -> dict[str, int]:
+    """Count of leaked identifiers per kind. Real values are never returned or printed."""
+    found = {kind: len(values & public_tokens) for kind, values in identities.items()}
+    found["hex6_shaped_tokens"] = sum(bool(HEX6.fullmatch(t)) for t in public_tokens)
     return found
+
+
+def leaks(raw_lines, public_records) -> dict[str, int]:
+    return count(identifiers(raw_lines), tokens(public_records))
