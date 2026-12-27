@@ -101,7 +101,8 @@ class LiveSession:
         for record in poll.records:
             icao, t, position = record["icao24"], record["t_ms"], (record["point"]["lat"], record["point"]["lon"])
             known = self._aircraft.get(icao)
-            if known is None or t > known["t_ms"]:
+            # A bad address still goes to the job (dead letter), but no control message can name it.
+            if runs.ICAO24.fullmatch(icao) and (known is None or t > known["t_ms"]):
                 if known and position == known["position"] and t - known["t_ms"] < 1000:
                     self.stats.near_repeats += 1
                 self._aircraft[icao] = {"t_ms": t, "position": position, "changed": self.clock(), "flushed": False}
@@ -136,6 +137,11 @@ class LiveSession:
         self._failed += 1
         return min(BACKOFF_S * 2 ** (self._failed - 1), BACKOFF_MAX_S) * random.uniform(0.9, 1.1)
 
+    def end_all(self) -> Iterator[tuple[str, str]]:
+        for icao in list(self._aircraft):
+            del self._aircraft[icao]
+            yield self._control("end", icao)
+
     def messages(self, stop: Callable[[], bool]) -> Iterator[tuple[str, str]]:
         """(key, line) in the order they must be sent. Ends every aircraft once stop() is true."""
         yield self.heartbeat()
@@ -168,9 +174,7 @@ class LiveSession:
                 if left <= 0:
                     break
                 self.sleep(min(1.0, left))
-        for icao in list(self._aircraft):
-            yield self._control("end", icao)
-        self._aircraft.clear()
+        yield from self.end_all()
         yield self.heartbeat("ended")
 
 
@@ -231,7 +235,7 @@ def run_live(cfg: Config, minutes: float | None = None, *, adapter: LiveAdapter 
              sender=None, clock=time.time, sleep=time.sleep, out=print) -> int:
     """Send LiveSession.messages() to the raw topic. Returns the exit code."""
     check_start(cfg)
-    adapter = adapter or LiveAdapter(cfg, clock=clock, sleep=sleep)
+    adapter = adapter or LiveAdapter(cfg, clock=clock)
     sender = sender or Sender(cfg.kafka.bootstrap, cfg.topic("raw"))
     session = LiveSession(cfg, adapter, clock, sleep)
     asked, began = [], clock()
@@ -258,8 +262,11 @@ def run_live(cfg: Config, minutes: float | None = None, *, adapter: LiveAdapter 
     except BaseException as error:
         out(f"live stopped: {_describe(error)}")
         try:
-            sender.failed.clear()
-            sender.send(*session.heartbeat("ended", "error"))
+            if sender.failed:   # Kafka itself is the trouble: nothing more can be trusted to arrive
+                raise RuntimeError
+            # So that the job does not keep the points of these aircraft. Sending does not wait.
+            for key, line in [*session.end_all(), session.heartbeat("ended", "error")]:
+                sender.send(key, line)
             sender.close(10)
         except Exception:
             out("could not report the end to Kafka: run `deploy/live.sh down`")

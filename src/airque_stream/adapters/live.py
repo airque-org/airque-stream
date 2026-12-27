@@ -15,6 +15,7 @@ from typing import Callable
 from ..rules.geofence import great_circle_m
 
 TIMEOUT_S, CONNECT_TIMEOUT_S = 10, 5
+MAX_BODY = 8 * 1024 * 1024      # a few thousand aircraft are well below this
 MAX_SKEW_MS = 30_000            # the source's `now` against this clock
 FORGET_AFTER_S = 24 * 3600
 REFUSED = (400, 401, 403, 404)  # these count against the limit too: asking again gets the address banned
@@ -26,6 +27,10 @@ class SourceError(RuntimeError):
     def __init__(self, status: int):
         super().__init__(f"http {status}")
         self.status = status
+
+
+class BodyTooLarge(RuntimeError):
+    pass
 
 
 @dataclass(frozen=True)
@@ -81,9 +86,14 @@ def http_get(url: str, headers: dict, timeout: float = TIMEOUT_S):
     deadline = time.monotonic() + timeout   # httpx limits each step, not the whole request
     with httpx.stream("GET", url, headers=headers, follow_redirects=False,
                       timeout=httpx.Timeout(timeout, connect=CONNECT_TIMEOUT_S)) as response:
-        chunks = []
+        if response.status_code != 200:   # only the status and the headers matter
+            return response.status_code, response.headers, b""
+        chunks, size = [], 0
         for chunk in response.iter_bytes():
             chunks.append(chunk)
+            size += len(chunk)
+            if size > MAX_BODY:
+                raise BodyTooLarge
             if time.monotonic() > deadline:
                 raise TimeoutError
         return response.status_code, response.headers, b"".join(chunks)
@@ -98,9 +108,9 @@ def _text(value) -> str | None:
 
 
 class LiveAdapter:
-    def __init__(self, cfg, transport: Callable | None = None, clock=time.time, sleep=time.sleep):
+    def __init__(self, cfg, transport: Callable | None = None, clock=time.time):
         self.provider = PROVIDERS[cfg.source.kind]
-        self.transport, self.clock, self.sleep = transport or http_get, clock, sleep
+        self.transport, self.clock = transport or http_get, clock
         centre = cfg.airport.air
         self.url = self.provider.url(centre.lat, centre.lon, radius_nm(cfg.airport))
         self.headers = {"User-Agent": user_agent()}

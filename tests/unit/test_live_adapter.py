@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from airque_stream import load_config
-from airque_stream.adapters.live import LiveAdapter, SourceError, http_get, radius_nm
+from airque_stream.adapters.live import MAX_BODY, BodyTooLarge, LiveAdapter, SourceError, http_get, radius_nm
 from airque_stream.config import Config
 from airque_stream.rules.pipeline import screen
 from airque_stream.schemas import AuditV1, DlqV1, RawV1
@@ -22,7 +22,7 @@ LOL = load_config(CONFIGS / "eddf-live-adsblol.yaml")
 def poll(*answers, cfg=CFG, skew_s=0.0):
     clock = Clock()
     feed = Feed(clock, *answers, skew_s=skew_s)
-    return LiveAdapter(cfg, feed, clock, clock.sleep).poll(), feed
+    return LiveAdapter(cfg, feed, clock).poll(), feed
 
 
 def screened(record):
@@ -49,7 +49,7 @@ def test_fields_of_an_airborne_and_a_ground_aircraft():
 def test_facts_are_collected_over_responses_and_forgotten_after_a_day():
     clock = Clock()
     feed = Feed(clock, [aircraft(flight=None, t=None, r=None)], [aircraft(dbFlags=1)], [aircraft(flight=None, t=None)])
-    adapter = LiveAdapter(CFG, feed, clock, clock.sleep)
+    adapter = LiveAdapter(CFG, feed, clock)
     first, second, third = (adapter.poll().records[0] for _ in range(3))
     assert screened(first).reason == "unknown_type" and first["meta"]["callsigns"] == []
     assert third["meta"] == second["meta"] and third["meta"]["type_code"] == "A320"
@@ -83,6 +83,19 @@ def test_a_source_clock_ten_seconds_ahead_keeps_the_new_point():
     assert result.skew_ms == 10_000 and isinstance(screened(result.records[0]), RawV1)
     without = {**result.records[0], "now_ms": None}   # a replayed record keeps the old check
     assert isinstance(screened(without), DlqV1) and screened(without).reason == "out_of_range"
+
+
+@pytest.mark.parametrize("skew_s", [30, -30])
+def test_a_source_clock_exactly_at_the_limit_is_accepted(skew_s):
+    result, _ = poll([aircraft()], skew_s=skew_s)
+    assert result.detail is None and len(result.records) == 1
+
+
+@pytest.mark.parametrize("cfg, seconds", [(CFG, 2), (LOL, 10)])
+def test_an_interval_at_the_sources_limit_is_accepted(cfg, seconds):
+    data = cfg.model_dump()
+    data["source"]["poll_interval_s"] = seconds
+    assert Config.model_validate(data).source.poll_interval_s == seconds
 
 
 @pytest.mark.parametrize("skew_s", [31, -31])
@@ -128,17 +141,22 @@ def test_an_interval_below_the_sources_limit_is_refused(cfg, seconds):
         Config.model_validate(data)
 
 
-def test_the_real_transport_does_not_follow_redirects():
+def serve(status, length):
+    """(what http_get returns, the paths asked) from a server on this machine."""
     pytest.importorskip("httpx")
     asked = []
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             asked.append(self.path)
-            self.send_response(302 if self.path == "/" else 200)
+            self.send_response(status)
             self.send_header("Location", "/elsewhere")
-            self.send_header("Content-Length", "0")
+            self.send_header("Content-Length", str(length))
             self.end_headers()
+            try:
+                self.wfile.write(b"x" * length)
+            except OSError:   # the reader has had enough
+                pass
 
         def log_message(self, *_):
             pass
@@ -146,7 +164,20 @@ def test_the_real_transport_does_not_follow_redirects():
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        status, _, content = http_get(f"http://127.0.0.1:{server.server_port}/", {})
+        return http_get(f"http://127.0.0.1:{server.server_port}/", {}), asked
     finally:
         server.shutdown()
+
+
+def test_the_real_transport_does_not_follow_redirects_or_read_refused_bodies():
+    (status, _, content), asked = serve(302, 100)
     assert (status, content, asked) == (302, b"", ["/"])
+
+
+def test_a_body_above_the_limit_is_a_failure():
+    (status, _, content), _ = serve(200, MAX_BODY)
+    assert (status, len(content)) == (200, MAX_BODY)
+    with pytest.raises(BodyTooLarge):
+        serve(200, MAX_BODY + 1)
+    result, _ = poll(BodyTooLarge())
+    assert (result.records, result.status, result.detail) == ([], None, "BodyTooLarge")

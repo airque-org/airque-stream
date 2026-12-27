@@ -18,7 +18,7 @@ def session(*answers, later=0.0):
     clock = Clock()
     clock.now += later
     feed = Feed(clock, *answers)
-    return live.LiveSession(CFG, LiveAdapter(CFG, feed, clock, clock.sleep), clock, clock.sleep), clock, feed
+    return live.LiveSession(CFG, LiveAdapter(CFG, feed, clock), clock, clock.sleep), clock, feed
 
 
 def run(running, clock, seconds):
@@ -124,6 +124,23 @@ def test_two_starts_share_no_ids():
     assert all(len(i) == 23 and i[0] == "l" for i in ids[0])
 
 
+def test_heartbeats_go_on_through_long_rate_limit_waits():
+    running, clock, _ = session(*[(429, {})] * 5, [])
+    times = [t for t, _ in beats(run(running, clock, 1100))]
+    assert max(b - a for a, b in zip(times, times[1:])) <= 11 and times[-1] >= 1100
+
+
+def test_ids_differ_within_a_response_and_an_aircraft_can_return_after_its_end():
+    there, gone = [aircraft(), aircraft(hex="00aa12")], [aircraft(hex="00aa12")]
+    running, clock, _ = session(there, *[gone] * 121, there, gone)
+    sent = run(running, clock, 620)
+    mine = [m for _, m in sent if m.get("icao24") == HEX]
+    kinds = [m.get("control", "record") for m in mine]
+    assert kinds == ["record", "flush", "end", "record", "flush", "end"]
+    ids = [m["event_id"] for _, m in sent if "event_id" in m]
+    assert len(set(ids)) == len(ids) and sent[1][1]["event_id"] != sent[2][1]["event_id"]
+
+
 class Sender:
     def __init__(self, fail_after=None):
         self.sent, self.failed, self.fail_after, self.closed = [], [], fail_after, False
@@ -152,7 +169,7 @@ def broker(monkeypatch):
 def start(*answers, sender=None, minutes=1):
     clock = Clock()
     feed, sender, printed = Feed(clock, *answers), sender or Sender(), []
-    code = live.run_live(CFG, minutes, adapter=LiveAdapter(CFG, feed, clock, clock.sleep), sender=sender,
+    code = live.run_live(CFG, minutes, adapter=LiveAdapter(CFG, feed, clock), sender=sender,
                          clock=clock, sleep=clock.sleep, out=printed.append)
     return code, sender, feed, "\n".join(printed)
 
@@ -176,9 +193,31 @@ def test_an_abnormal_exit_is_not_zero_and_leaks_nothing(broker, answers, fail_af
     sender = Sender(fail_after)
     code, sender, _, printed = start(*answers, sender=sender)
     assert code == 1 and said in printed
-    ended = sender.sent[-1].get("status") == "ended"
-    assert ended if fail_after is None else "live.sh down" in printed
+    if fail_after is None:   # Kafka still works: every aircraft is ended, then the run
+        assert [m.get("control") for m in sender.sent[-2:]] == ["end", "status"]
+        assert (sender.sent[-1]["status"], sender.sent[-1]["detail"]) == ("ended", "error")
+    else:
+        assert "live.sh down" in printed
     assert_no_secrets(printed)
+
+
+def test_after_a_kafka_failure_nothing_more_is_sent(broker):
+    class Refusing(Sender):
+        def send(self, key, line):
+            if self.sent:
+                self.failed.append("_MSG_TIMED_OUT")
+                raise RuntimeError("Kafka did not take a message")
+            super().send(key, line)
+
+    code, sender, _, printed = start([aircraft()], sender=Refusing())
+    assert code == 1 and len(sender.sent) == 1 and "live.sh down" in printed
+
+
+def test_a_bad_address_is_sent_on_but_never_named_in_a_control_message(broker):
+    code, sender, _, _ = start([aircraft(hex="nothex"), aircraft()], minutes=11)
+    records = [m["icao24"] for m in sender.sent if "event_id" in m]
+    assert code == 0 and records.count("nothex") == records.count(HEX) == len(records) / 2 > 100
+    assert {(m["control"], m["icao24"]) for m in sender.sent if m.get("control") in ("end", "flush")} == {("end", HEX)}
 
 
 @pytest.mark.parametrize("key, problem", [("", "set AIRQUE_PSEUDONYM_KEY"), (DEMO_KEY.decode(), "demo key"),
