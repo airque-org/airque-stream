@@ -182,8 +182,11 @@ producer and consumer must agree: more than `stale_after_s` apart, it reports `s
 
 ## Live sources
 
-**`live` and `live-verify` have not been run against a real feed yet.** Both sources are tested
-with hand-written responses, and the whole path with a made-up feed (`tests/e2e/live_fake.sh`).
+**What has been run on real data:** on 2026-12-27, adsb.fi once for 30 minutes (5 s interval) and
+adsb.lol once with three requests (180 s interval), both around EDDF; `live-verify` passed both and
+the data was gone from Kafka about 10 minutes after each run ended. That is one short run, not
+evidence of stable long-term operation. Everything else is tested with hand-written responses and a
+made-up feed (`tests/e2e/live_fake.sh`).
 
 ```bash
 export AIRQUE_PSEUDONYM_KEY="$(openssl rand -hex 32)"    # your own key; keep this shell
@@ -193,7 +196,8 @@ deploy/live.sh run 30            # without a number it runs until Ctrl-C
 deploy/live.sh down
 ```
 
-For adsb.lol, `export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsblol.yaml` before `up`.
+For adsb.lol, `export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsblol.yaml` before `up`. `live.sh` does not pass
+`ADSBLOL_API_KEY` into the container yet, so it always runs without a key.
 
 The data is gone within minutes, so `live-verify` reconciles while the run is going: every raw
 record must have exactly the output the same rules give, within 60 s. It ends with `PASS` only after
