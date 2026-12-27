@@ -1,0 +1,73 @@
+"""Small Kafka helpers (extra: airque-stream[kafka])."""
+from __future__ import annotations
+
+from confluent_kafka import Consumer, Producer, TopicPartition
+
+
+def consumer(bootstrap: str, group: str = "airque-stream-reader", **options) -> Consumer:
+    return Consumer({"bootstrap.servers": bootstrap, "group.id": group, "enable.auto.commit": False, **options})
+
+
+def end_offsets(bootstrap: str, topic: str) -> dict[int, int]:
+    client = consumer(bootstrap)
+    try:
+        meta = client.list_topics(topic, timeout=30).topics[topic]
+        if meta.error:
+            raise RuntimeError(f"topic {topic} is not available: {meta.error.str()}")
+        return {p: client.get_watermark_offsets(TopicPartition(topic, p), timeout=30)[1] for p in meta.partitions}
+    finally:
+        client.close()
+
+
+def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int, int], timeout=120) -> list[str]:
+    """Message values between two sets of offsets."""
+    wanted = {p: end[p] for p in end if end[p] > start.get(p, 0)}
+    if not wanted:
+        return []
+    client = consumer(bootstrap)
+    values = []
+    try:
+        client.assign([TopicPartition(topic, p, start.get(p, 0)) for p in wanted])
+        idle = 0
+        while wanted:
+            message = client.poll(1.0)
+            if message is None:
+                idle += 1
+                if idle >= timeout:
+                    raise TimeoutError(f"reading {topic} stalled")
+                continue
+            if message.error():
+                raise RuntimeError(message.error().str())
+            idle, partition = 0, message.partition()
+            if partition not in wanted:
+                continue
+            if message.offset() < wanted[partition]:
+                values.append(message.value().decode("utf-8"))
+            if message.offset() >= wanted[partition] - 1:
+                del wanted[partition]
+        return values
+    finally:
+        client.close()
+
+
+def produce(bootstrap: str, topic: str, messages) -> int:
+    """Send (key, value) pairs and wait until the broker has acknowledged all of them."""
+    producer = Producer({"bootstrap.servers": bootstrap, "linger.ms": 50, "enable.idempotence": True})
+    failed, count = [], 0
+
+    def done(error, _message):
+        if error:
+            failed.append(str(error))
+
+    for key, value in messages:
+        while True:
+            try:
+                producer.produce(topic, key=key or None, value=value.encode("utf-8"), on_delivery=done)
+                break
+            except BufferError:
+                producer.poll(0.5)
+        producer.poll(0)
+        count += 1
+    if producer.flush(120) or failed:
+        raise RuntimeError(f"delivery to {topic} failed: {failed[:1]}")
+    return count
