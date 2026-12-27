@@ -23,6 +23,17 @@ python3 -m venv .venv && . .venv/bin/activate && pip install .
 airque-stream demo
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+git clone https://github.com/airque-org/airque-stream; cd airque-stream
+python -m venv .venv
+.\.venv\Scripts\python -m pip install .
+.\.venv\Scripts\airque-stream demo
+```
+
+Both print:
+
 ```text
 179 input records = 155 states + 6 dead letters + 18 audit drops
 
