@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "The public output. Fields and units follow the AOT replay contract.",
+  "properties": {
+    "schema_version": {
+      "const": 1,
+      "default": 1,
+      "title": "Schema Version",
+      "type": "integer"
+    },
+    "run_id": {
+      "title": "Run Id",
+      "type": "string"
+    },
+    "event_id": {
+      "title": "Event Id",
+      "type": "string"
+    },
+    "airport": {
+      "title": "Airport",
+      "type": "string"
+    },
+    "aircraft_id": {
+      "pattern": "^[A-Z]{4}-[0-9]{8}-A[0-9]{12}$",
+      "title": "Aircraft Id",
+      "type": "string"
+    },
+    "aircraft_class": {
+      "title": "Aircraft Class",
+      "type": "string"
+    },
+    "type_code": {
+      "title": "Type Code",
+      "type": "string"
+    },
+    "segment_id": {
+      "title": "Segment Id",
+      "type": "string"
+    },
+    "t_ms": {
+      "title": "T Ms",
+      "type": "integer"
+    },
+    "lon_deg": {
+      "title": "Lon Deg",
+      "type": "number"
+    },
+    "lat_deg": {
+      "title": "Lat Deg",
+      "type": "number"
+    },
+    "surface": {
+      "enum": [
+        "air",
+        "ground"
+      ],
+      "title": "Surface",
+      "type": "string"
+    },
+    "height_source_m": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Height Source M"
+    },
+    "height_source_reference": {
+      "enum": [
+        "pressure",
+        "wgs84_ellipsoid",
+        "unknown"
+      ],
+      "title": "Height Source Reference",
+      "type": "string"
+    },
+    "height_normal_m": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Height Normal M"
+    },
+    "height_method": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Height Method"
+    },
+    "heading_deg_true": {
+      "anyOf": [
+        {
+          "exclusiveMaximum": 360,
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Heading Deg True"
+    },
+    "ground_speed_mps": {
+      "anyOf": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Ground Speed Mps"
+    },
+    "phase": {
+      "default": "unknown",
+      "title": "Phase",
+      "type": "string"
+    },
+    "provenance": {
+      "enum": [
+        "observed",
+        "simulated"
+      ],
+      "title": "Provenance",
+      "type": "string"
+    },
+    "method_id": {
+      "title": "Method Id",
+      "type": "string"
+    },
+    "vertical_rate_mps": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "title": "Vertical Rate Mps"
+    },
+    "source": {
+      "title": "Source",
+      "type": "string"
+    },
+    "received_ms": {
+      "title": "Received Ms",
+      "type": "integer"
+    },
+    "quality_flags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Quality Flags",
+      "type": "array"
+    }
+  },
+  "required": [
+    "run_id",
+    "event_id",
+    "airport",
+    "aircraft_id",
+    "aircraft_class",
+    "type_code",
+    "segment_id",
+    "t_ms",
+    "lon_deg",
+    "lat_deg",
+    "surface",
+    "height_source_m",
+    "height_source_reference",
+    "heading_deg_true",
+    "ground_speed_mps",
+    "provenance",
+    "method_id",
+    "vertical_rate_mps",
+    "source",
+    "received_ms"
+  ],
+  "title": "StateV1",
+  "type": "object"
+}

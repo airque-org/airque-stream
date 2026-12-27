@@ -1,0 +1,122 @@
+"""Load and check the YAML configuration. Secrets only come from the environment."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+# Public on purpose: usable with synthetic records only (the pipeline enforces this).
+DEMO_KEY = b"airque-stream-public-demo-key-not-a-secret"
+MIN_KEY_BYTES = 32
+
+
+class ConfigError(ValueError):
+    pass
+
+
+class _Model(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Circle(_Model):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    radius_m: float = Field(gt=0)
+
+
+class Airport(_Model):
+    icao: str = Field(pattern=r"^[A-Z]{4}$")
+    timezone: str
+    ground: Circle
+    air: Circle
+
+
+class Source(_Model):
+    kind: Literal["replay", "synthetic", "live-adsbfi", "live-adsblol"]
+    speed: float = Field(default=0, ge=0)
+
+
+class Gap(_Model):
+    ground: int
+    air: int
+
+
+class Rules(_Model):
+    max_gap_ms: Gap | None = None          # used from Phase 2
+    max_disorder_ms: int | None = None     # used from Phase 2
+
+
+class Privacy(_Model):
+    mode: Literal["strict", "internal"] = "strict"
+    key_env: str = "AIRQUE_PSEUDONYM_KEY"
+
+
+class Kafka(_Model):
+    bootstrap: str = "localhost:29092"
+    topic_prefix: str = "adsb"
+
+
+class Storage(_Model):
+    parquet: bool = True
+    path: str = "./out"
+
+
+class Bridge(_Model):
+    enabled: bool = False
+
+
+class Config(_Model):
+    config_version: Literal[1]
+    airport: Airport
+    source: Source
+    rules: Rules = Rules()
+    privacy: Privacy = Privacy()
+    kafka: Kafka = Kafka()
+    storage: Storage = Storage()
+    bridge: Bridge = Bridge()
+
+    @model_validator(mode="after")
+    def _phase_one(self):
+        if self.source.kind == "live-adsbfi" and self.storage.parquet:
+            raise ValueError("live-adsbfi must not be written to parquet: storage is not licensed")
+        if self.source.kind.startswith("live-"):
+            raise ValueError("live sources are not implemented yet (Phase 2)")
+        if self.privacy.mode != "strict":
+            raise ValueError("privacy.mode 'internal' is not implemented yet (Phase 2)")
+        if self.bridge.enabled:
+            raise ValueError("bridge is not implemented yet (Phase 2)")
+        ZoneInfo(self.airport.timezone)
+        return self
+
+    def topic(self, name: str) -> str:
+        return f"{self.kafka.topic_prefix}.{name}.v1"
+
+    def pseudonym_key(self) -> bytes:
+        """The HMAC key. A replay of real data must bring its own key of at least 32 bytes."""
+        value = os.environ.get(self.privacy.key_env, "")
+        if value:
+            key = value.encode()
+            if len(key) < MIN_KEY_BYTES:
+                raise ConfigError(f"{self.privacy.key_env} must be at least {MIN_KEY_BYTES} bytes")
+            return key
+        if self.source.kind == "synthetic":
+            return DEMO_KEY
+        raise ConfigError(f"set {self.privacy.key_env} (at least {MIN_KEY_BYTES} bytes) to process real data")
+
+
+def load_config(path: str | os.PathLike | None = None) -> Config:
+    """Read a YAML file (default: $AIRQUE_CONFIG). $AIRQUE_KAFKA_BOOTSTRAP overrides the broker."""
+    path = path or os.environ.get("AIRQUE_CONFIG")
+    if not path:
+        raise ConfigError("no configuration: pass --config or set AIRQUE_CONFIG")
+    data = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ConfigError("configuration must be a YAML mapping")
+    bootstrap = os.environ.get("AIRQUE_KAFKA_BOOTSTRAP")
+    if bootstrap:
+        data["kafka"] = {**data.get("kafka", {}), "bootstrap": bootstrap}
+    return Config.model_validate(data)

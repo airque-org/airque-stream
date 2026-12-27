@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "airque-stream"
+version = "0.1.0"
+description = "Turns raw aircraft positions into clean, privacy-filtered airport tracks."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+dependencies = ["pydantic>=2", "pyyaml", "tzdata"]
+
+[project.optional-dependencies]
+kafka = ["confluent-kafka"]
+parquet = ["pyarrow"]
+bridge = ["starlette", "uvicorn", "confluent-kafka"]
+live = ["httpx"]
+dev = ["pytest"]
+
+[project.scripts]
+airque-stream = "airque_stream.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit", "tests/contract"]
