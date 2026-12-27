@@ -70,3 +70,13 @@ def test_run_local_stamps_lines_that_have_no_run_id():
     result = run_local(cfg, synthetic.records(), run_id="demo")
     assert len(result.states) == synthetic.EXPECTED_STATES
     assert {s.run_id for s in result.states} == {"demo"}
+
+
+def test_load_sample_counts_are_fixed():
+    cfg = load_config(CONFIGS / "eddf-synthetic.yaml")
+    result = run_local(cfg, synthetic.load(), run_id="r1")
+    expected = synthetic.EXPECTED_LOAD
+    assert (len(result.states), result.dropped) == (expected["states"], expected["reasons"])
+    assert len({s.segment_id for s in result.states}) == expected["shape"]["segments"]
+    flushed = list(synthetic.load(flushes=2))
+    assert len(flushed) == 29_530 + 400   # their effect on the output is checked in the recovery test

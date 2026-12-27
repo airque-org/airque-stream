@@ -29,23 +29,31 @@ def end_messages(run_id: str, records) -> list[tuple[str, str]]:
             for icao in sorted(a for a in aircraft if isinstance(a, str) and ICAO24.fullmatch(a))]
 
 
-def replay(cfg: Config, lines, label: str) -> dict:
+def replay(cfg: Config, lines, label: str, rate: float = 0) -> dict:
     """Send one input to the raw topic and keep the run manifest: sending, then sent or failed."""
     from . import kafka_io
 
+    if cfg.source.kind.startswith("live-"):
+        raise ConfigError("replay does not send to a live source: use `airque-stream live`")
     demo = cfg.pseudonym_key() == DEMO_KEY
     lines = list(lines)
     # Check everything before the first message leaves: a mixed file must not be half sent.
-    if demo and any(r is not None and r.get("source") != "synthetic" for _, _, r in stamp(lines, "check")):
-        raise ConfigError("the public demo key must not be used on real data")
+    if any(r is not None and "control" not in r and r.get("source") != "synthetic"
+           for _, _, r in stamp(lines, "check")):
+        if demo:
+            raise ConfigError("the public demo key must not be used on real data")
+        if cfg.kafka.topic_prefix.startswith("live"):
+            raise ConfigError("only synthetic records may be replayed into live topics")
     run_id, broker = new_run_id(), cfg.kafka.bootstrap
     start = {name: kafka_io.end_offsets(broker, cfg.topic(name)) for name in TOPICS}
 
     records, sent_lines, ends = [], [], []
 
     def messages():
-        previous = None
+        previous, started = None, time.time()
         for key, line, record in stamp(lines, run_id):
+            if rate:   # at most `rate` messages a second
+                time.sleep(max(0.0, started + len(sent_lines) / rate - time.time()))
             t_ms = record.get("t_ms") if record else None
             if cfg.source.speed and isinstance(t_ms, int):
                 if previous is not None and t_ms > previous:
@@ -63,7 +71,8 @@ def replay(cfg: Config, lines, label: str) -> dict:
         produced = kafka_io.produce(broker, cfg.topic("raw"), messages())
         outages = replay_statuses(sent_lines, cfg.airport.icao, cfg.source.stale_after_ms)
         # end: where this run stops, so that checking it later does not read the records of later runs.
-        manifest.update(status="sent", sent=produced - len(ends), controls=len(ends),
+        controls = len(ends) + sum(r is not None and r.get("control") in ("end", "flush") for r in records)
+        manifest.update(status="sent", sent=produced - controls, controls=controls,
                         source_status=[event.model_dump() for event in outages],
                         end={"raw": kafka_io.end_offsets(broker, cfg.topic("raw"))})
         write(cfg, manifest, latest=True)

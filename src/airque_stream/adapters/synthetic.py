@@ -5,6 +5,7 @@ All identities are made up (TST callsigns, ZZ registrations, low unallocated add
 from __future__ import annotations
 
 import json
+import random
 from typing import Iterator
 
 T0 = 1_763_208_000_000   # 2025-11-15T12:00:00Z
@@ -19,6 +20,43 @@ EXPECTED_REASONS = {
 EXPECTED_CONTROLS = 22
 EXPECTED_SHAPE = {"segments": 11, "stale": 1,
                   "flags": {"position_jump": 2, "segment_gap": 2, "segment_surface": 1}}
+
+
+EXPECTED_LOAD = {"states": 29330, "reasons": {"late": 200},
+                 "shape": {"segments": 347, "stale": 0, "flags": {"position_jump": 80, "segment_gap": 67}}}
+
+
+def load(aircraft: int = 200, points: int = 150, flushes: int = 0) -> Iterator[str]:
+    """A bigger sample for the recovery test: 29,530 records with disorder, gaps, jumps and late points.
+
+    flushes > 0 adds that many "flush" controls in the middle of every aircraft's records.
+    """
+    rnd, rows = random.Random(7), []
+    for a in range(aircraft):
+        icao = f"{0x010000 + a:06x}"
+
+        def record(t, lon, icao=icao):
+            return {"schema_version": 1, "source": "synthetic", "license": "synthetic", "icao24": icao, "t_ms": t,
+                    "meta": {"type_code": "A320", "db_flags": 0, "category": "A3", "callsigns": ["TST101"],
+                             "registration": "ZZ-TEST"},
+                    "point": {"lat": 50.03, "lon": round(lon, 6), "ground": False, "alt_baro_ft": 3000.0, "flags": 0,
+                              "position_source": "adsb_icao"}}
+
+        for i in range(points):
+            if a % 3 == 0 and 60 <= i < 70:
+                continue
+            t = T0 + i * 4000 + a
+            rows.append((t + rnd.randint(0, 5000),
+                         record(t, 8.5 + (i + 1) * 0.002 + (0.1 if a % 5 == 0 and i == 100 else 0))))
+        rows.append((T0 + 300_000, record(T0 + 120_001 + a, 8.5)))   # one point far too late
+    rows.sort(key=lambda row: row[0])
+    sent, at = {}, {points * j // (flushes + 1) for j in range(1, flushes + 1)}
+    for n, (_, record) in enumerate(rows, 1):
+        yield json.dumps({"event_id": f"s{n:08d}", **record})
+        icao = record["icao24"]
+        sent[icao] = sent.get(icao, 0) + 1
+        if sent[icao] in at:
+            yield json.dumps({"schema_version": 1, "control": "flush", "icao24": icao})
 
 
 def _record(n, icao24, t_ms, point, **meta):

@@ -11,6 +11,7 @@ x-flink: &flink
     dockerfile: deploy/Dockerfile.flink
   image: airque-stream-flink:0.1.0
   volumes:
+    - checkpoints:/checkpoints
     - ../configs:/app/configs:ro
   environment:
     <<: *airque-env
@@ -20,17 +21,23 @@ x-flink: &flink
       parallelism.default: 2
       python.client.executable: /opt/pyflink/bin/python
       python.executable: /opt/pyflink/bin/python
+      execution.checkpointing.dir: file:///checkpoints
+      restart-strategy.type: fixed-delay
+      restart-strategy.fixed-delay.attempts: 10
+      restart-strategy.fixed-delay.delay: 3 s
+      heartbeat.interval: 2 s
+      heartbeat.timeout: 10 s
 
 services:
   kafka:
     image: apache/kafka:4.3.2
     ports:
-      - "127.0.0.1:29092:29092"
+      - "127.0.0.1:${AIRQUE_KAFKA_PORT:-29092}:29092"
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
       KAFKA_LISTENERS: PLAINTEXT://:9092,HOST://:29092,CONTROLLER://:9093
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:${AIRQUE_KAFKA_PORT:-29092}
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
@@ -62,7 +69,7 @@ services:
     <<: *flink
     command: jobmanager
     ports:
-      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:${AIRQUE_UI_PORT:-8081}:8081"
 
   taskmanager:
     <<: *flink
@@ -102,5 +109,8 @@ services:
     working_dir: /app
     volumes:
       - ../configs:/app/configs:ro
-      - ../out:/app/out
+      - ${AIRQUE_OUT_DIR:-../out}:/app/out
       - ${AIRQUE_DATA_DIR:-../data}:/app/data:ro
+
+volumes:
+  checkpoints:

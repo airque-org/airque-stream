@@ -4,6 +4,8 @@ Submit with deploy/run_job.py. Configuration comes from $AIRQUE_CONFIG in every 
 """
 from __future__ import annotations
 
+import os
+
 from pyflink.common import Row, Time, Types
 from pyflink.datastream import KeyedProcessFunction, MapFunction, StreamExecutionEnvironment
 from pyflink.datastream.state import StateTtlConfig, ValueStateDescriptor
@@ -39,7 +41,8 @@ class Track(KeyedProcessFunction):
         self.key = self.cfg.pseudonym_key()
         descriptor = ValueStateDescriptor("track_v2", Types.STRING())
         # Only cleans up after runs that never sent "end".
-        descriptor.enable_time_to_live(StateTtlConfig.new_builder(Time.days(1)).build())
+        ttl_min = int(os.environ.get("AIRQUE_STATE_TTL_MIN") or 24 * 60)
+        descriptor.enable_time_to_live(StateTtlConfig.new_builder(Time.minutes(ttl_min)).build())
         self.state = runtime_context.get_state(descriptor)
 
     def process_element(self, value, context):
@@ -75,7 +78,8 @@ def _kafka_table(t, cfg, name, extra="", columns=""):
           'topic' = '{cfg.topic(name)}',
           'properties.bootstrap.servers' = '{cfg.kafka.bootstrap}',
           'key.format' = 'raw', 'key.fields' = 'k',
-          'value.format' = 'raw', 'value.fields-include' = 'EXCEPT_KEY'
+          'value.format' = 'raw', 'value.fields-include' = 'EXCEPT_KEY',
+          'sink.delivery-guarantee' = 'at-least-once'
           {extra})""")
 
 
@@ -83,7 +87,7 @@ def main():
     cfg = load_config()
     cfg.pseudonym_key()   # fail at submission, not inside a task
     env = StreamExecutionEnvironment.get_execution_environment()
-    env.enable_checkpointing(10_000)   # every 10 s; recovery is Phase 2
+    env.enable_checkpointing(5_000)   # where to and how to restart: FLINK_PROPERTIES in compose
     t = StreamTableEnvironment.create(env)
     t.get_config().set("pipeline.name", JOB_NAME)
     _kafka_table(t, cfg, "raw", f""",

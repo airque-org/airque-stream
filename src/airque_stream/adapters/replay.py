@@ -28,6 +28,8 @@ def stamp(lines: Iterable[str], run_id: str, clock=lambda: int(time.time() * 100
         if not isinstance(record, dict):
             yield "", line, None
             continue
-        record["run_id"], record["received_ms"] = run_id, clock()
+        record["run_id"] = run_id
+        if "control" not in record:
+            record["received_ms"] = clock()
         key = record.get("icao24")
         yield key if isinstance(key, str) else "", json.dumps(record, separators=(",", ":")), record

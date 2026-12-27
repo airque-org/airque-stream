@@ -98,3 +98,18 @@ def test_manifests_are_replaced_not_rewritten(broker, monkeypatch):
     with pytest.raises(OSError):
         runs.write(cfg, {**manifest, "status": "failed"}, latest=True)
     assert runs.read(cfg)["status"] == "sent"
+
+
+def test_flush_controls_in_the_input_are_not_counted_as_records(broker):
+    cfg, _, sent = broker
+    manifest = runs.replay(cfg, synthetic.load(aircraft=2, flushes=2), "f")
+    assert (manifest["sent"], manifest["controls"]) == (len(sent) - 6, 4 + 2)
+
+
+def test_rate_limits_the_replay(broker, monkeypatch):
+    cfg, _, _ = broker
+    now = [0.0]
+    monkeypatch.setattr(runs.time, "time", lambda: now[0])
+    monkeypatch.setattr(runs.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    runs.replay(cfg, synthetic.records(), "a", rate=100)
+    assert now[0] == pytest.approx((synthetic.EXPECTED_RAW - 1) / 100)
