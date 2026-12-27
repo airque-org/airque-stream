@@ -3,9 +3,13 @@
 Turns raw aircraft positions into clean, privacy-filtered airport tracks, with Kafka and Flink
 or in a single Python process.
 
-![Tracks around EDDF drawn from the synthetic sample (invented records)](docs/tracks-synthetic.png)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/eddf-hour-dark.png">
+  <img src="docs/eddf-hour-light.png" width="100%" alt="One hour of airline flights within 30 km of Frankfurt Airport: a round dial of flight tracks shaded by height, where the low ones run along a few shared paths, with an enlarged view of movements on the ground and a count of positions per height.">
+</picture>
 
-*Synthetic data: invented records, not real traffic. Drawn by `scripts/plot_tracks.py`.*
+*One real hour, Frankfurt (EDDF), 2025-11-15 12:00–13:00 UTC, kept airline flights only. Lines are
+smoothed for display; the numbers come from the raw points. Data: adsb.lol contributors, ODbL 1.0.*
 
 An early release (v0.1.0) by one person. There is no evidence of stable long-term operation.
 
@@ -345,7 +349,8 @@ is lost: records not yet processed and the buffered points.
   the Kafka topic must meet the attribution duties of each record's `source` (`ATTRIBUTION.md`).
 - **Code:** MIT.
 - **adsb.lol data and anything derived from it:** ODbL 1.0, attribution and share-alike
-  (`LICENSE-DATA`, `ATTRIBUTION.md`). No data is included in this repository.
+  (`LICENSE-DATA`, `ATTRIBUTION.md`). No adsb.lol data files are in this repository; the two pictures
+  in `docs/` are drawn from its data.
 - **Other sources:** none are included. Some live feeds, adsb.fi among them, allow personal,
   non-commercial use only. The MIT licence on this code gives no right to any feed's data; check
   the provider's terms before you connect one.

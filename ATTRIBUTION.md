@@ -17,7 +17,11 @@ Slices cut from those releases and everything derived from them (Kafka messages,
 remain under ODbL 1.0: keep this attribution and share derived databases under the same licence.
 The MIT licence covers the code only and does not relicense any data.
 
-This repository contains no adsb.lol data. The synthetic sample is invented.
+This repository contains no adsb.lol data files. The synthetic sample is invented.
+
+`docs/eddf-hour-light.png` and `docs/eddf-hour-dark.png` are drawn from adsb.lol data: release
+`v2025.11.15-planes-readsb-prod-0`, adsb.lol contributors,
+<https://github.com/adsblol/globe_history_2025>, ODbL 1.0.
 
 ## Software used at run time (not redistributed here)
 
