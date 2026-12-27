@@ -112,7 +112,9 @@ def test_geometric_altitude():
 
 
 def test_pseudonym_changes_each_local_day_and_with_the_key():
-    make = lambda key, t: pseudonym(key, CFG.airport, "00aa01", t)
+    def make(key, t):
+        return pseudonym(key, CFG.airport, "00aa01", t)
+
     before, after = 1_763_247_599_000, 1_763_247_600_000   # 23:59:59 / 00:00:00 Europe/Berlin
     assert make(DEMO_KEY, T0) == make(DEMO_KEY, before)
     assert make(DEMO_KEY, before).rsplit("-A", 1)[1] != make(DEMO_KEY, after).rsplit("-A", 1)[1]
