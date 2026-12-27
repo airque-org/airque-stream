@@ -2,6 +2,7 @@
 # The live environment with a made-up feed: live and live-verify, the taskmanager killed once.
 # usage: tests/e2e/live_fake.sh [INT|TERM]     (from anywhere; needs Docker; takes about two minutes)
 # With a signal: the live run is stopped by it halfway, instead of the taskmanager being killed.
+# INT needs a foreground shell: a script started with & by a script ignores it for good.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 signal=${1:-}
@@ -12,19 +13,18 @@ export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsbfi.yaml
 export AIRQUE_PSEUDONYM_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
 out=$PWD/out-live/fake-$(date -u +%Y%m%dT%H%M%SZ)
 mkdir -p "$out"
-compose=(docker compose -p "$AIRQUE_LIVE_PROJECT" -f deploy/docker-compose.live.yml --profile tools)
-dc() { "${compose[@]}" "$@"; }
+dc() { docker compose -p "$AIRQUE_LIVE_PROJECT" -f deploy/docker-compose.live.yml --profile tools "$@"; }
 trap 'deploy/live.sh down >/dev/null 2>&1' EXIT
 
 deploy/live.sh up
 deploy/live.sh verify 5 > "$out/verify.txt" &
 verify=$!
 for _ in $(seq 60); do grep -q '^ready$' "$out/verify.txt" && break; sleep 1; done
-"${compose[@]}" run --rm --no-deps -T -v "$PWD/tests:/app/tests:ro" tools python tests/e2e/live_fake.py > "$out/live.txt" &
+deploy/live.sh fake > "$out/live.txt" &
 live=$!
 sleep 30
 case $signal in
-  INT) kill -INT -- "-$live" ;;   # the whole group, as a terminal does
+  INT) kill -INT -- "-$live" ;;   # the whole group of live.sh, as a terminal does
   TERM) kill -TERM "$live" ;;
   *)
     taskmanager=$(dc ps -q taskmanager)
