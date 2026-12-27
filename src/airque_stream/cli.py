@@ -1,4 +1,4 @@
-"""Command line: slice, replay (verify and sink are added with the Flink job)."""
+"""Command line: slice, replay, sink, verify."""
 from __future__ import annotations
 
 import argparse
@@ -43,6 +43,26 @@ def cmd_replay(args):
     print(f"sent {manifest['sent']} records as {manifest['run_id']}")
 
 
+def cmd_sink(args):
+    from .sink import sink
+
+    written = sink(load_config(args.config), args.run_id, args.timeout)
+    print(f"parquet: {written[1]} rows in {written[0].name}" if written else "parquet disabled in storage")
+
+
+def cmd_verify(args):
+    from . import verify
+
+    report = verify.verify(load_config(args.config), args.run_id, args.timeout)
+    print(verify.table(report))
+    print(f"seconds from replay start to complete : {report['seconds']}")
+    print(f"privacy scan (state{'' if report['parquet_rows'] is None else ' + parquet'}) : {report['leaks']}")
+    print(f"same result as an earlier run of this input : {report['matches_earlier_run']}")
+    if report["failures"]:
+        raise SystemExit("FAIL: " + "; ".join(report["failures"]))
+    print("PASS: accounts balance, Flink state == run_local state, no identity found")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="airque-stream")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -63,6 +83,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = command("replay", cmd_replay, "send a slice (or the synthetic sample) to Kafka")
     sub.add_argument("--path")
+
+    for name, function, help in (("sink", cmd_sink, "write the state of a run to Parquet"),
+                                 ("verify", cmd_verify, "check the accounts of a run")):
+        sub = command(name, function, help)
+        sub.add_argument("--run-id")
+        sub.add_argument("--last-run", action="store_true", help="the latest run (default)")
+        sub.add_argument("--timeout", type=float, default=120)
     return parser
 
 

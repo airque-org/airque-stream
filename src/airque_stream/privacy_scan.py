@@ -1,0 +1,57 @@
+"""Search public output for any real identity present in the raw input.
+
+The token rules follow the Airport Operations Twin replay privacy check: an identifier is a whole
+run of letters, digits, "-" or "~", and no token may look like a 6-digit hex address.
+"""
+from __future__ import annotations
+
+import json
+import re
+
+ANON_ID = re.compile(r"[A-Z]{4}-[0-9]{8}-A[0-9]{12}")
+HEX6 = re.compile(r"~?[0-9a-f]{6}", re.IGNORECASE)
+
+
+def identifiers(raw_lines) -> dict[str, set[str]]:
+    """Lower-case identifier sets of every aircraft in the raw input, dropped ones included."""
+    found = {"icao24": set(), "callsign": set(), "registration": set()}
+    for line in raw_lines:
+        try:
+            record = json.loads(line)
+            icao, meta = record["icao24"], record["meta"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        found["icao24"].update({icao.lower(), icao.lower().lstrip("~")})
+        for callsign in meta.get("callsigns") or []:
+            value = callsign.strip()
+            if len(value) >= 4 and value.isalnum() and value.strip("0"):
+                found["callsign"].add(value.lower())
+        registration = (meta.get("registration") or "").lower()
+        if len(registration) >= 4:
+            found["registration"].update({registration, registration.replace("-", "")})
+    return found
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            yield key
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _strings(item)
+
+
+def leaks(raw_lines, public_records) -> dict[str, int]:
+    """Count of leaked identifiers per kind. Real values are never returned or printed."""
+    tokens = set()
+    for record in public_records:
+        for value in _strings(record):
+            # The pseudonym's own tail must not be compared with registrations or addresses.
+            tokens.update(t.lower() for t in re.findall(r"[A-Za-z0-9~-]+", ANON_ID.sub(" ", value)))
+    tokens |= {part for t in tokens for part in t.split("-")}
+    found = {kind: len(values & tokens) for kind, values in identifiers(raw_lines).items()}
+    found["hex6_shaped_tokens"] = sum(bool(HEX6.fullmatch(t)) for t in tokens)
+    return found

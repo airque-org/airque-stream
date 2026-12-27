@@ -2,9 +2,10 @@
 
 Only the names below are a stable interface.
 """
+from .client import StateConsumer
 from .config import load_config
 from .rules.pipeline import run_local
 from .rules.privacy import exclusion_reason
 from .schemas import StateV1
 
-__all__ = ["load_config", "run_local", "StateV1", "exclusion_reason"]
+__all__ = ["load_config", "run_local", "StateV1", "exclusion_reason", "StateConsumer"]
