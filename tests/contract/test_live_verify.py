@@ -76,7 +76,7 @@ def test_a_missing_output_fails():
 def test_an_extra_output_fails():
     messages = a_run()
     extra = changed(messages[outputs_of(messages, "state")[0]], event_id="l" + "9" * 22, segment_id="other")
-    assert check([*messages, extra])[0] in ("an output without an input", "not balanced 60 s after `live` ended")
+    assert check([*messages, extra])[0] == "an output without an input"
 
 
 def test_a_different_output_fails():
@@ -107,9 +107,15 @@ def test_ended_with_an_error_or_a_leak_fails():
     failed = list(messages)
     failed[last] = changed(failed[last], detail="error")
     assert check(failed)[0] == "`live` stopped with an error"
-    i = outputs_of(messages, "status")[0]
+
+
+@pytest.mark.parametrize("which", [0, -1], ids=["public before the raw record", "raw record first"])
+def test_an_identity_in_public_output_fails_at_once_in_either_order(which):
+    messages = a_run()[:-3]   # no "ended": the leak alone must fail
+    i = outputs_of(messages, "status")[which]
     messages[i] = changed(messages[i], detail="seen TST101")
-    assert check(messages)[0] == "real identity found in the public output"
+    problem, verifier = check(messages)
+    assert problem == "real identity found in the public output" and verifier.leaks()["callsign"] == 1
 
 
 @pytest.mark.parametrize("broken", [("state", 0, 0, "k", "not json"), RuntimeError("secret 00aa11"),

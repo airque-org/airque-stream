@@ -55,12 +55,9 @@ def tokens(public_records) -> set[str]:
     return found | {part for t in found for part in t.split("-")}
 
 
-def count(identities: dict[str, set[str]], public_tokens: set[str]) -> dict[str, int]:
-    """Count of leaked identifiers per kind. Real values are never returned or printed."""
-    found = {kind: len(values & public_tokens) for kind, values in identities.items()}
-    found["hex6_shaped_tokens"] = sum(bool(HEX6.fullmatch(t)) for t in public_tokens)
-    return found
-
-
 def leaks(raw_lines, public_records) -> dict[str, int]:
-    return count(identifiers(raw_lines), tokens(public_records))
+    """Count of leaked identifiers per kind. Real values are never returned or printed."""
+    public = tokens(public_records)
+    found = {kind: len(values & public) for kind, values in identifiers(raw_lines).items()}
+    found["hex6_shaped_tokens"] = sum(bool(HEX6.fullmatch(t)) for t in public)
+    return found

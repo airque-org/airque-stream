@@ -36,7 +36,8 @@ class LiveVerifier:
         self._status_ended = False
         self._runs = set()                 # run_ids of the raw records
         self._identities = {kind: set() for kind in ("icao24", "callsign", "registration")}
-        self._public = set()               # tokens of everything public
+        self._public = set()               # tokens of everything public, event ids apart
+        self._leaked = {kind: set() for kind in (*self._identities, "hex6_shaped_tokens")}
         self._last = OrderedDict()         # segment_id -> (state, since)
         self.steps = self.max_in_flight = self.stales = 0
         self._status = None
@@ -63,7 +64,9 @@ class LiveVerifier:
         if record.get("control") != "status":
             self._runs.add(record.get("run_id"))
             for kind, found in privacy_scan.identifiers([value]).items():
-                self._identities[kind] |= found
+                new = found - self._identities[kind]
+                self._leaked[kind] |= new & self._public   # it was public before we knew whose it is
+                self._identities[kind] |= new
             return
         self._heard = self.clock()
         if self.run_id is None:
@@ -78,8 +81,15 @@ class LiveVerifier:
         if self._status == "ended":
             self.ended, self._ended_at = record, self.clock()
 
-    def _publish(self, *values) -> None:
-        self._public |= privacy_scan.tokens(values)
+    def _publish(self, record: dict, key) -> None:
+        """Only what is new is compared, so the cost does not grow with the length of the run."""
+        # An event_id differs in every record and cannot be an identity: checked, not kept.
+        once = privacy_scan.tokens([record.get("event_id")])
+        new = privacy_scan.tokens([{k: v for k, v in record.items() if k != "event_id"}, key]) - self._public
+        for kind, known in self._identities.items():
+            self._leaked[kind] |= (new | once) & known
+        self._leaked["hex6_shaped_tokens"] |= {t for t in new | once if privacy_scan.HEX6.fullmatch(t)}
+        self._public |= new
 
     def _output(self, name, key, record) -> None:
         first = self.ledger.output(name, record)
@@ -98,7 +108,7 @@ class LiveVerifier:
             self._last.popitem(last=False)
 
     def leaks(self) -> dict[str, int]:
-        return privacy_scan.count(self._identities, self._public)
+        return {kind: len(found) for kind, found in self._leaked.items()}
 
     def failure(self) -> str | None:
         """What can no longer become right."""
@@ -119,7 +129,7 @@ class LiveVerifier:
             return "neighbouring points in one segment break the step rule"
         if any(reason in report["dlq_reasons"] for reason in FATAL_REASONS):
             return "the job reported a program or setup error"
-        if any(self.leaks().values()) and self.ended:
+        if any(self._leaked.values()):
             return "real identity found in the public output"
         if self.ended and self.ended.get("detail") == "error":
             return "`live` stopped with an error"
