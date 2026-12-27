@@ -3,9 +3,8 @@
 ## Code
 
 MIT (`LICENSE`). The aircraft privacy rules and type tables in
-`src/airque_stream/rules/privacy.py`, and the token rules of the privacy scan, come from the
-Airport Operations Twin by the same author (`tools/adsblol_adapter.py` at commit
-`6582f8434622482d7e0091b372576293e2c66773`, `checks/check_replay_privacy.py`).
+`src/airque_stream/rules/privacy.py`, and the token rules of the privacy scan, come from an
+earlier project by the same author.
 
 ## Data
 

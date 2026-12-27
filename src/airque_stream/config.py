@@ -103,9 +103,9 @@ class Config(_Model):
             if self.source.poll_interval_s < least:
                 raise ValueError(f"source.poll_interval_s must be at least {least} for {self.source.kind}")
         if self.privacy.mode != "strict":
-            raise ValueError("privacy.mode 'internal' is not implemented yet (Phase 2)")
+            raise ValueError("privacy.mode 'internal' is not implemented yet")
         if self.bridge.enabled:
-            raise ValueError("bridge is not implemented yet (Phase 2)")
+            raise ValueError("bridge is not implemented yet")
         try:
             ZoneInfo(self.airport.timezone)
         except (KeyError, ValueError, OSError):   # an unknown name is a KeyError

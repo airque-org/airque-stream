@@ -74,7 +74,7 @@ class SourceStatusV1(_Model):
 
 
 class StateV1(_Model):
-    """The public output. Fields and units follow the AOT replay contract."""
+    """The public output. Fields and units follow a downstream replay viewer."""
     schema_version: Literal[1] = 1
     run_id: str
     event_id: str
@@ -89,8 +89,8 @@ class StateV1(_Model):
     surface: Literal["air", "ground"]
     height_source_m: float | None
     height_source_reference: Literal["pressure", "wgs84_ellipsoid", "unknown"]
-    height_normal_m: float | None = None      # reserved, Phase 3
-    height_method: str | None = None          # reserved, Phase 3
+    height_normal_m: float | None = None      # reserved, not filled yet
+    height_method: str | None = None          # reserved, not filled yet
     heading_deg_true: float | None = Field(ge=0, lt=360)
     ground_speed_mps: float | None = Field(ge=0)
     phase: str = "unknown"

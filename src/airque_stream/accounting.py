@@ -42,7 +42,7 @@ def segments(states: list[dict]) -> dict[str, list[dict]]:
 
 
 def step_violations(cfg: Config, states: list[dict]) -> int:
-    """Neighbours inside one segment that break the consumer's rule (Airport Operations Twin).
+    """Neighbours inside one segment that break the downstream consumer's rule.
 
     Written apart from rules/track.py, with the flat distance the consumer uses.
     """
