@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import time
 from collections import Counter
@@ -79,6 +80,25 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
             "digest": digest, "failures": failures}
 
 
+def context(cfg: Config, raw_lines) -> str:
+    """Two runs are comparable only with the same input, airport and key."""
+    def stable(line):
+        try:
+            record = json.loads(line)
+            return json.dumps({k: v for k, v in record.items() if k not in ("run_id", "received_ms")}, sort_keys=True)
+        except (ValueError, AttributeError):
+            return line
+
+    text = cfg.airport.model_dump_json() + "\n".join(sorted(map(stable, raw_lines)))
+    return hmac.new(cfg.pseudonym_key(), text.encode(), hashlib.sha256).hexdigest()
+
+
+def compare_runs(current: str, digest: str, earlier: list[dict]) -> bool | None:
+    """None when no comparable earlier run exists."""
+    same = [m["digest"] == digest for m in earlier if m.get("context") == current and "digest" in m]
+    return all(same) if same else None
+
+
 def table(report: dict) -> str:
     total = report["raw"] or 1
     rows = [("raw (received)", report["raw"]), ("kept (state)", report["state"])]
@@ -103,14 +123,12 @@ def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict
     report = check(cfg, data, manifest["sent"], manifest["input"], rows)
     earlier = [json.loads(p.read_text(encoding="utf-8"))
                for p in Path(path).parents[1].joinpath("runs").glob("run-*.json") if p.stem != manifest["run_id"]]
-    same_input = [m for m in earlier if m["input"] == manifest["input"] and m["sent"] == manifest["sent"]
-                  and "digest" in m]
-    report["matches_earlier_run"] = (all(m["digest"] == report["digest"] for m in same_input)
-                                     if same_input else None)
+    current = context(cfg, data["raw"])
+    report["matches_earlier_run"] = compare_runs(current, report["digest"], earlier)
     if report["matches_earlier_run"] is False:
         report["failures"].append("result differs from an earlier run of the same input")
     report["seconds"] = manifest["seconds"]
     if not report["failures"]:
-        manifest["digest"] = report["digest"]
+        manifest.update(digest=report["digest"], context=current)
     runs.write(cfg, manifest)
     return report

@@ -8,7 +8,7 @@ from airque_stream import load_config, run_local
 from airque_stream.adapters import synthetic
 from airque_stream.adapters.replay import stamp
 from airque_stream.privacy_scan import leaks
-from airque_stream.verify import check
+from airque_stream.verify import check, compare_runs, context
 
 CFG = load_config(Path(__file__).resolve().parents[2] / "configs" / "eddf-synthetic.yaml")
 
@@ -24,6 +24,18 @@ def test_complete_run_passes():
     data = run_data()
     report = check(CFG, data, len(data["raw"]), "synthetic")
     assert report["failures"] == [] and not any(report["leaks"].values())
+
+
+def test_runs_are_compared_only_with_the_same_input_and_key(monkeypatch):
+    raw = run_data()["raw"]
+    later = [line for _, line, _ in stamp(synthetic.records(), "r2", clock=lambda: 2)]
+    first = context(CFG, raw)
+    assert context(CFG, later) == first and context(CFG, raw[:-1]) != first
+    monkeypatch.setenv("AIRQUE_PSEUDONYM_KEY", "k" * 32)
+    assert context(CFG, raw) != first
+    earlier = [{"context": first, "digest": "a"}]
+    assert compare_runs(first, "a", earlier) is True and compare_runs(first, "b", earlier) is False
+    assert compare_runs("other", "b", earlier) is None
 
 
 def test_lost_record_fails():
