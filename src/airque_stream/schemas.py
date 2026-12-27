@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class _Model(BaseModel):
     # allow_inf_nan=False: NaN and Infinity are bad data, not numbers.
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, hide_input_in_errors=True)
 
 
 class Meta(_Model):
@@ -38,7 +38,7 @@ class RawV1(_Model):
     """Internal: carries the real aircraft identity."""
     schema_version: Literal[1]
     run_id: str = Field(min_length=1)
-    event_id: str = Field(min_length=1)
+    event_id: str = Field(pattern=r"^(?:[es][0-9]{8,12}|l[0-9]{22})$")   # slice/synthetic, live
     source: str = Field(min_length=1)
     license: str
     icao24: str = Field(pattern=r"^~?[0-9a-f]{6}$")
@@ -84,6 +84,7 @@ class DlqV1(_Model):
     event_id: str | None
     reason: str
     raw: str
+    raw_ref: str | None = None   # raw-<partition>-<offset>
 
 
 class AuditV1(_Model):

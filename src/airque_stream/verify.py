@@ -9,41 +9,66 @@ from collections import Counter
 from pathlib import Path
 
 from . import privacy_scan, runs
+from .accounting import Ledger, dedupe_output, output_id
 from .adapters import synthetic
 from .config import Config
-from .rules.pipeline import run_local
+from .rules.pipeline import FATAL_REASONS
 
 OUTPUTS = ("state", "dlq", "audit")
 VOLATILE = ("received_ms",)
 
 
+def _belongs(record: dict, name: str, run_id: str, raw_start: dict) -> bool:
+    if record.get("run_id") == run_id:
+        return True
+    # A line that was not JSON carries no run_id: it is ours if its raw offset is after the start.
+    if name != "dlq" or record.get("run_id") is not None or not record.get("raw_ref"):
+        return False
+    _, partition, offset = record["raw_ref"].split("-")
+    return int(offset) >= raw_start.get(int(partition), 0)
+
+
+def collect(stream, names: dict[str, str], manifest: dict, timeout: float, clock=time.time) -> dict:
+    """Gather this run's outputs until every record sent has one, or the time is up.
+
+    `stream` yields (topic, key, value), and None when nothing is waiting. After a timeout the
+    result carries "short": the number of records that did get an output.
+    """
+    run_id, raw_start = manifest["run_id"], manifest["start"]["raw"]
+    data = {name: [] for name in (*OUTPUTS, "state_keys")}
+    seen, complete_at, deadline = set(), None, clock() + timeout
+    for message in stream:
+        if message:
+            topic, key, value = message
+            name, record = names[topic], json.loads(value)
+            if _belongs(record, name, run_id, raw_start):
+                data[name].append(record)
+                seen.add(output_id(record))
+                if name == "state":
+                    data["state_keys"].append(key)
+        if complete_at is None and len(seen) >= manifest["sent"]:
+            complete_at = clock()
+            manifest.setdefault("seconds", round(complete_at - manifest["started"], 1))
+        if complete_at is not None and clock() - complete_at >= 2:   # anything extra must show up in the accounts
+            break
+        if complete_at is None and clock() > deadline:
+            data["short"] = len(seen)
+            break
+    return data
+
+
 def read_run(cfg: Config, manifest: dict, timeout: float = 120) -> dict[str, list]:
-    """Wait until the accounts balance (the job never ends by itself), then read the run."""
+    """Follow the outputs (the job never ends by itself), then read this run's raw records."""
     from . import kafka_io
 
-    broker, run_id, start = cfg.kafka.bootstrap, manifest["run_id"], manifest["start"]
-
-    def read(name):
-        topic = cfg.topic(name)
-        return kafka_io.read_range(broker, topic, start[name], kafka_io.end_offsets(broker, topic))
-
-    deadline = time.time() + timeout
-    while True:
-        produced = sum(
-            sum(kafka_io.end_offsets(broker, cfg.topic(name)).values()) - sum(start[name].values())
-            for name in OUTPUTS)
-        if produced >= manifest["sent"]:
-            break
-        if time.time() > deadline:
-            raise TimeoutError(f"only {produced} of {manifest['sent']} records arrived after {timeout:.0f} s")
-        time.sleep(1)
-    manifest.setdefault("seconds", round(time.time() - manifest["started"], 1))
-    time.sleep(2)   # anything beyond the expected count must show up in the accounts
-    data = {"raw": read("raw")}
-    for name in OUTPUTS:
-        records = [json.loads(value) for value in read(name)]
-        # A line that was not JSON carries no run_id.
-        data[name] = [r for r in records if r["run_id"] == run_id or (name == "dlq" and r["run_id"] is None)]
+    broker, start = cfg.kafka.bootstrap, manifest["start"]
+    names = {cfg.topic(name): name for name in OUTPUTS}
+    stream = kafka_io.follow(broker, {topic: start[name] for topic, name in names.items()})
+    data = collect(stream, names, manifest, timeout)
+    stream.close()
+    topic = cfg.topic("raw")
+    data["raw"] = [(value, f"raw-{p}-{o}") for p, o, _, value in
+                   kafka_io.read_range(broker, topic, start["raw"], kafka_io.end_offsets(broker, topic))]
     return data
 
 
@@ -52,31 +77,41 @@ def _canonical(states, ignore) -> Counter:
 
 
 def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | None = None) -> dict:
-    """Pure comparison of what Flink wrote with what run_local makes of the same raw lines."""
-    local = run_local(cfg, data["raw"])
-    reasons = Counter(r["reason"] for r in (*data["dlq"], *data["audit"]))
-    kept = len(data["state"])
+    """Record by record comparison of what Flink wrote with the rules applied to the same raw lines."""
+    ledger = Ledger(cfg, cfg.pseudonym_key())
+    for line, raw_ref in data["raw"]:
+        ledger.raw(line, raw_ref)
+    for name in OUTPUTS:
+        for record in data[name]:
+            ledger.output(name, record)
+    report = ledger.report()
+    reasons = {**report["dlq_reasons"], **report["audit_reasons"]}
+    states = dedupe_output(data["state"])[0]
     failures = []
-    if len(data["raw"]) != sent:
-        failures.append(f"raw topic holds {len(data['raw'])} records, {sent} were sent")
-    if len(data["raw"]) != kept + len(data["dlq"]) + len(data["audit"]):
+    if "short" in data:
+        failures.append(f"timed out: only {data['short']} / {sent} records have an output")
+    if report["raw"] != sent:
+        failures.append(f"raw topic holds {report['raw']} records, {sent} were sent")
+    if report["raw"] != report["state"] + report["dlq"] + report["audit"]:
         failures.append("raw != state + dlq + audit")
-    if _canonical(data["state"], VOLATILE) != _canonical([s.model_dump() for s in local.states], VOLATILE):
-        failures.append("Flink state differs from run_local state")
-    if dict(reasons) != local.dropped:
-        failures.append("Flink drop reasons differ from run_local")
-    if label == "synthetic" and (kept != synthetic.EXPECTED_STATES or dict(reasons) != synthetic.EXPECTED_REASONS):
+    if report["missing"] or report["unexpected"]:
+        failures.append(f"output differs from run_local: {report['missing']} missing, {report['unexpected']} unexpected")
+    if report["conflicts"]:
+        failures.append(f"{report['conflicts']} repeated outputs with different content")
+    if report["raw_duplicates"]:
+        failures.append(f"the input repeats an event_id {report['raw_duplicates']} times")
+    if any(reason in reasons for reason in FATAL_REASONS):
+        failures.append("the job reported a program or setup error: " + ", ".join(FATAL_REASONS))
+    if label == "synthetic" and (report["state"] != synthetic.EXPECTED_STATES or reasons != synthetic.EXPECTED_REASONS):
         failures.append("counts differ from the synthetic sample's known numbers")
-    public = data["state"] + (parquet_rows or [])
-    found = privacy_scan.leaks(data["raw"], public)
+    lines = [line for line, _ in data["raw"]]
+    public = data["state"] + [data.get("state_keys", [])] + (parquet_rows or [])
+    found = privacy_scan.leaks(lines, public)
     if any(found.values()):
         failures.append("real identity found in the public output")
-    digest = hashlib.sha256("\n".join(sorted(_canonical(data["state"], (*VOLATILE, "run_id")).elements()))
+    digest = hashlib.sha256("\n".join(sorted(_canonical(states, (*VOLATILE, "run_id")).elements()))
                             .encode()).hexdigest()
-    return {"raw": len(data["raw"]), "state": kept, "dlq": len(data["dlq"]), "audit": len(data["audit"]),
-            "dlq_reasons": dict(Counter(r["reason"] for r in data["dlq"])),
-            "audit_reasons": dict(Counter(r["reason"] for r in data["audit"])),
-            "leaks": found, "parquet_rows": None if parquet_rows is None else len(parquet_rows),
+    return {**report, "leaks": found, "parquet_rows": None if parquet_rows is None else len(parquet_rows),
             "digest": digest, "failures": failures}
 
 
@@ -86,8 +121,8 @@ def context(cfg: Config, raw_lines) -> str:
         try:
             record = json.loads(line)
             return json.dumps({k: v for k, v in record.items() if k not in ("run_id", "received_ms")}, sort_keys=True)
-        except (ValueError, AttributeError):
-            return line
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            return line or ""
 
     text = cfg.airport.model_dump_json() + "\n".join(sorted(map(stable, raw_lines)))
     return hmac.new(cfg.pseudonym_key(), text.encode(), hashlib.sha256).hexdigest()
@@ -123,11 +158,11 @@ def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict
     report = check(cfg, data, manifest["sent"], manifest["input"], rows)
     earlier = [json.loads(p.read_text(encoding="utf-8"))
                for p in Path(path).parents[1].joinpath("runs").glob("run-*.json") if p.stem != manifest["run_id"]]
-    current = context(cfg, data["raw"])
+    current = context(cfg, [line for line, _ in data["raw"]])
     report["matches_earlier_run"] = compare_runs(current, report["digest"], earlier)
     if report["matches_earlier_run"] is False:
         report["failures"].append("result differs from an earlier run of the same input")
-    report["seconds"] = manifest["seconds"]
+    report["seconds"] = manifest.get("seconds")   # None: never complete
     if not report["failures"]:
         manifest.update(digest=report["digest"], context=current)
     runs.write(cfg, manifest)

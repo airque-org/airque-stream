@@ -9,7 +9,7 @@ from pyflink.datastream import KeyedProcessFunction, MapFunction, StreamExecutio
 from pyflink.datastream.state import MapStateDescriptor, StateTtlConfig
 from pyflink.table import StreamTableEnvironment
 
-from .config import load_config
+from .config import DEMO_KEY, load_config
 from .rules import dedupe
 from .rules.pipeline import finish, screen
 from .schemas import DlqV1, RawV1, StateV1
@@ -19,13 +19,14 @@ OUTPUT = Types.ROW_NAMED(["kind", "k", "v"], [Types.STRING(), Types.STRING(), Ty
 
 
 class Screen(MapFunction):
-    """Row(key, line) -> (state key, key, screen() result)."""
+    """Row(key, line, partition, offset) -> (state key, key, screen() result)."""
 
     def open(self, runtime_context):
         self.cfg = load_config()
+        self.demo = self.cfg.pseudonym_key() == DEMO_KEY
 
     def map(self, row):
-        out = screen(self.cfg, row[1])
+        out = screen(self.cfg, row[1], f"raw-{row[2]}-{row[3]}", demo_key=self.demo)
         partition = "|".join(dedupe.state_key(out)) if isinstance(out, RawV1) else ""
         return partition, row[0], out
 
@@ -63,9 +64,9 @@ class Finish(KeyedProcessFunction):
             yield Row("audit", out.event_id, out.model_dump_json())
 
 
-def _kafka_table(t, cfg, name, extra=""):
+def _kafka_table(t, cfg, name, extra="", columns=""):
     t.execute_sql(f"""
-        CREATE TABLE {name}_t (k STRING, v STRING) WITH (
+        CREATE TABLE {name}_t (k STRING, v STRING{columns}) WITH (
           'connector' = 'kafka',
           'topic' = '{cfg.topic(name)}',
           'properties.bootstrap.servers' = '{cfg.kafka.bootstrap}',
@@ -84,7 +85,8 @@ def main():
     _kafka_table(t, cfg, "raw", f""",
           'properties.group.id' = '{JOB_NAME}',
           'scan.startup.mode' = 'group-offsets',
-          'properties.auto.offset.reset' = 'earliest'""")
+          'properties.auto.offset.reset' = 'earliest'""", columns=""",
+          p INT METADATA FROM 'partition' VIRTUAL, o BIGINT METADATA FROM 'offset' VIRTUAL""")
     for name in ("state", "dlq", "audit"):
         _kafka_table(t, cfg, name)
 

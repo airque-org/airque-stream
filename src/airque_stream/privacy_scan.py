@@ -19,14 +19,15 @@ def identifiers(raw_lines) -> dict[str, set[str]]:
         try:
             record = json.loads(line)
             icao, meta = record["icao24"], record["meta"]
-        except (ValueError, KeyError, TypeError):
+            callsigns, registration = meta.get("callsigns") or [], meta.get("registration") or ""
+            icao, registration = icao.lower(), registration.lower()
+            callsigns = [callsign.strip() for callsign in callsigns]
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
             continue
-        found["icao24"].update({icao.lower(), icao.lower().lstrip("~")})
-        for callsign in meta.get("callsigns") or []:
-            value = callsign.strip()
+        found["icao24"].update({icao, icao.lstrip("~")})
+        for value in callsigns:
             if len(value) >= 4 and value.isalnum() and value.strip("0"):
                 found["callsign"].add(value.lower())
-        registration = (meta.get("registration") or "").lower()
         if len(registration) >= 4:
             found["registration"].update({registration, registration.replace("-", "")})
     return found

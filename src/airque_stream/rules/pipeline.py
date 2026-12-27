@@ -1,29 +1,41 @@
-"""The five rules in order. run_local and the Flink job both call screen() and finish().
+"""The five rules in order. run_local, verify and the Flink job all use screen() and finish().
 
 Every input line ends in exactly one place, so raw = state + dlq + audit.
 """
 from __future__ import annotations
 
+import json
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from ..config import Config
+from ..config import DEMO_KEY, Config
 from ..schemas import AuditV1, DlqV1, RawV1, StateV1
 from . import dedupe, geofence, privacy
 from .normalize import normalize
 from .validate import validate
 
 
-def screen(cfg: Config, line: str) -> RawV1 | DlqV1 | AuditV1:
+# Either of these in a run means a program or setup error; verify fails on them.
+FATAL_REASONS = ("demo_key_real_data", "internal_error")
+
+
+def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
+           demo_key: bool = False) -> RawV1 | DlqV1 | AuditV1:
     """Stateless rules: validate, privacy, geofence. A RawV1 result goes on to finish()."""
-    record = validate(line)
-    if isinstance(record, DlqV1):
+    try:
+        record = validate(line, raw_ref)
+        if isinstance(record, DlqV1):
+            return record
+        if demo_key and record.source != "synthetic":
+            return DlqV1(run_id=record.run_id, event_id=record.event_id, reason="demo_key_real_data",
+                         raw=line, raw_ref=raw_ref)
+        reason = privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
+        if reason:
+            return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
         return record
-    reason = privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
-    if reason:
-        return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
-    return record
+    except Exception:   # one bad record must not stop the job
+        return DlqV1(run_id=None, event_id=None, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
 def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
@@ -31,6 +43,14 @@ def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
     if not dedupe.step(seen, record):
         return AuditV1(run_id=record.run_id, event_id=record.event_id, reason="duplicate")
     return normalize(cfg.airport, key, record)
+
+
+def apply(cfg: Config, key: bytes, seen, line: str | None, raw_ref: str | None = None):
+    """All rules for one input line. `seen` maps dedupe.state_key() to the times already kept."""
+    out = screen(cfg, line, raw_ref, demo_key=key == DEMO_KEY)
+    if isinstance(out, RawV1):
+        out = finish(cfg, key, seen[dedupe.state_key(out)], out)
+    return out
 
 
 @dataclass
@@ -46,17 +66,15 @@ class Result:
 
 
 def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None) -> Result:
-    """Apply the rules in-process. Items are JSON lines, dicts or RawV1 objects."""
+    """Apply the rules in-process. Items are JSON lines, (line, raw_ref) pairs, dicts or RawV1 objects."""
     key = key or cfg.pseudonym_key()
     result, seen = Result(), defaultdict(set)
     for item in raw_records:
+        item, raw_ref = item if isinstance(item, tuple) else (item, None)
         if isinstance(item, RawV1):
             item = item.model_dump_json()
         elif isinstance(item, dict):
-            import json
             item = json.dumps(item)
-        out = screen(cfg, item)
-        if isinstance(out, RawV1):
-            out = finish(cfg, key, seen[dedupe.state_key(out)], out)
+        out = apply(cfg, key, seen, item, raw_ref)
         {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}[type(out)].append(out)
     return result

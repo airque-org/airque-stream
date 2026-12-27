@@ -73,6 +73,6 @@ def exclusion_reason(record: RawV1) -> str | None:
     reason = aircraft_exclusion(record.icao24, meta.type_code, meta.db_flags, meta.category, callsigns)
     if reason:
         return reason
-    if (record.point.position_source or "").startswith("tisb"):
+    if (record.point.position_source or "").lower().startswith("tisb"):
         return "tisb"
     return None

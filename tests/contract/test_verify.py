@@ -14,21 +14,27 @@ CFG = load_config(Path(__file__).resolve().parents[2] / "configs" / "eddf-synthe
 
 
 def run_data():
-    raw = [line for _, line, _ in stamp(synthetic.records(), "r1", clock=lambda: 1)]
+    raw = [(line, f"raw-0-{n}") for n, (_, line, _) in
+           enumerate(stamp(synthetic.records(), "r1", clock=lambda: 4_000_000_000_000))]
     result = run_local(CFG, raw)
-    return {"raw": raw, "state": [s.model_dump() for s in result.states],
-            "dlq": [d.model_dump() for d in result.dlq], "audit": [a.model_dump() for a in result.audit]}
+    return {"raw": raw, "state": [s.model_dump(mode="json") for s in result.states],
+            "dlq": [d.model_dump(mode="json") for d in result.dlq],
+            "audit": [a.model_dump(mode="json") for a in result.audit]}
+
+
+def check_data(data):
+    return check(CFG, data, len(data["raw"]), "synthetic")
 
 
 def test_complete_run_passes():
-    data = run_data()
-    report = check(CFG, data, len(data["raw"]), "synthetic")
+    report = check_data(run_data())
     assert report["failures"] == [] and not any(report["leaks"].values())
+    assert report["duplicates"] == report["conflicts"] == report["in_flight"] == 0
 
 
 def test_runs_are_compared_only_with_the_same_input_and_key(monkeypatch):
-    raw = run_data()["raw"]
-    later = [line for _, line, _ in stamp(synthetic.records(), "r2", clock=lambda: 2)]
+    raw = [line for line, _ in run_data()["raw"]]
+    later = [line for _, line, _ in stamp(synthetic.records(), "r2", clock=lambda: 4_000_000_000_001)]
     first = context(CFG, raw)
     assert context(CFG, later) == first and context(CFG, raw[:-1]) != first
     monkeypatch.setenv("AIRQUE_PSEUDONYM_KEY", "k" * 32)
@@ -41,19 +47,19 @@ def test_runs_are_compared_only_with_the_same_input_and_key(monkeypatch):
 def test_lost_record_fails():
     data = run_data()
     data["state"].pop()
-    assert "raw != state + dlq + audit" in check(CFG, data, len(data["raw"]), "synthetic")["failures"]
+    assert "raw != state + dlq + audit" in check_data(data)["failures"]
 
 
 def test_changed_state_fails():
     data = run_data()
     data["state"][0]["lon_deg"] += 0.001
-    assert "Flink state differs from run_local state" in check(CFG, data, len(data["raw"]), "x")["failures"]
+    assert check_data(data)["missing"] == check_data(data)["unexpected"] == 1
 
 
 @pytest.mark.parametrize("secret,kind", [("00aa01", "icao24"), ("TST101", "callsign"), ("ZZ-TEST", "registration"),
                                          ("zztest", "registration"), ("fedcba", "hex6_shaped_tokens")])
 def test_leaks_are_found(secret, kind):
-    assert leaks(run_data()["raw"], [{"note": f"seen {secret}"}])[kind]
+    assert leaks([line for line, _ in run_data()["raw"]], [{"note": f"seen {secret}"}])[kind]
 
 
 def test_parquet_holds_no_identity(tmp_path):
@@ -63,5 +69,5 @@ def test_parquet_holds_no_identity(tmp_path):
     data = run_data()
     write_parquet(data["state"], tmp_path / "s.parquet")
     rows = pq.read_table(tmp_path / "s.parquet").to_pylist()
-    assert len(rows) == synthetic.EXPECTED_STATES and not any(leaks(data["raw"], rows).values())
+    assert len(rows) == synthetic.EXPECTED_STATES and not any(leaks([line for line, _ in data["raw"]], rows).values())
     assert json.dumps(rows)

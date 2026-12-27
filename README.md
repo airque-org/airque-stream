@@ -119,12 +119,15 @@ observation after a gap, and dropping it would remove much of the ground track.
 - One replay at a time: dead letters without a readable `run_id` are attributed by topic offset.
 - After editing a config file, run `down` before the next run; a running job keeps the old values.
 - On Linux the files in `out/` are owned by root.
-- CI runs unit tests, contract tests, the path scan and a compose syntax check. The full Docker run
-  is done by hand.
+- CI runs unit and contract tests, byte-compiles the sources, scans for paths and checks the compose
+  file. The full Docker run is a manual workflow (`e2e.yml`); its duration on GitHub is not measured yet.
 - Filtering and pseudonyms lower the privacy risk; they are not a statement of legal compliance.
 
 ## Licences and data boundary
 
+- **Attribution travels with the data.** Parquet files carry `airque.source`, `airque.license` and
+  `airque.attribution` in their schema metadata. `StateV1` has no licence field: whoever consumes
+  the Kafka topic must meet the attribution duties of each record's `source` (`ATTRIBUTION.md`).
 - **Code:** MIT.
 - **adsb.lol data and anything derived from it:** ODbL 1.0, attribution and share-alike
   (`LICENSE-DATA`, `ATTRIBUTION.md`). No data is included in this repository.
