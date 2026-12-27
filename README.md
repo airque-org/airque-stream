@@ -229,8 +229,10 @@ producer and consumer must agree: more than `stale_after_s` apart, it reports `s
 
 **What has been run on real data:** on 2026-12-27, adsb.fi once for 30 minutes (5 s interval) and
 adsb.lol once with three requests (180 s interval), both around EDDF; `live-verify` passed both and
-the data was gone from Kafka about 10 minutes after each run ended. That is one short run, not
-evidence of stable long-term operation. Everything else is tested with hand-written responses and a
+the data was gone from Kafka about 10 minutes after each run ended. The same day `stream_local`,
+without Kafka, read adsb.fi once for 5 minutes: 60 requests, all answered 200, 411 records = 340
+states + 71 dropped, none of them late. These are single short runs, not evidence of stable
+long-term operation. Everything else is tested with hand-written responses and a
 made-up feed (`tests/e2e/live_fake.sh`).
 
 ```bash
