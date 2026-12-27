@@ -21,7 +21,7 @@ EXPECTED_REASONS = {
 
 def _record(n, icao24, t_ms, point, **meta):
     return {
-        "schema_version": 1, "event_id": f"s{n:06d}", "source": "synthetic", "license": "synthetic",
+        "schema_version": 1, "event_id": f"s{n:08d}", "source": "synthetic", "license": "synthetic",
         "icao24": icao24, "t_ms": t_ms,
         "meta": {"type_code": "A320", "db_flags": 0, "category": "A3", "callsigns": ["TST101"],
                  "registration": "ZZ-TEST", **meta},
@@ -60,7 +60,7 @@ def records() -> Iterator[str]:
                            registration="ZZ-RJET"))
     lines = [json.dumps(r) for r in normal]
     # repeated: same aircraft and time, new event
-    lines += [json.dumps({**normal[i], "event_id": f"dup{i:03d}"}) for i in range(0, 50, 10)]
+    lines += [json.dumps({**normal[i], "event_id": f"s9{i:07d}"}) for i in range(0, 50, 10)]
     private = [
         ("~00bb01", {}), ("00bb02", {"db_flags": 1}), ("00bb03", {"db_flags": 2}),
         ("00bb04", {"db_flags": 4}), ("00bb05", {"db_flags": 8}),

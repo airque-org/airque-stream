@@ -11,7 +11,7 @@ from airque_stream.adapters.replay import read_lines, stamp
 CONFIGS = Path(__file__).resolve().parents[2] / "configs"
 
 
-def stamped(lines, run_id="r1", received=1):
+def stamped(lines, run_id="r1", received=4_000_000_000_000):
     return [line for _, line, _ in stamp(lines, run_id, clock=lambda: received)]
 
 
@@ -32,7 +32,7 @@ def test_two_runs_differ_only_in_run_id_and_received():
         found = run_local(cfg, stamped(synthetic.records(), run_id, received)).states
         return [s.model_dump(exclude={"run_id", "received_ms"}) for s in found]
 
-    assert states("r1", 1) == states("r2", 2)
+    assert states("r1", 4_000_000_000_000) == states("r2", 4_000_000_000_001)
 
 
 def test_slice_reads_split_tar_and_attaches_whole_trace_facts(tmp_path):

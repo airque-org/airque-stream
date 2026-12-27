@@ -23,7 +23,7 @@ def stamp(lines: Iterable[str], run_id: str, clock=lambda: int(time.time() * 100
     for line in lines:
         try:
             record = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             record = None
         if not isinstance(record, dict):
             yield "", line, None

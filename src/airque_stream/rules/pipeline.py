@@ -8,22 +8,33 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Iterable
 
-from ..config import Config
+from ..config import DEMO_KEY, Config
 from ..schemas import AuditV1, DlqV1, RawV1, StateV1
 from . import dedupe, geofence, privacy
 from .normalize import normalize
 from .validate import validate
 
 
-def screen(cfg: Config, line: str) -> RawV1 | DlqV1 | AuditV1:
+# Either of these in a run means a program or setup error; verify fails on them.
+FATAL_REASONS = ("demo_key_real_data", "internal_error")
+
+
+def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
+           demo_key: bool = False) -> RawV1 | DlqV1 | AuditV1:
     """Stateless rules: validate, privacy, geofence. A RawV1 result goes on to finish()."""
-    record = validate(line)
-    if isinstance(record, DlqV1):
+    try:
+        record = validate(line, raw_ref)
+        if isinstance(record, DlqV1):
+            return record
+        if demo_key and record.source != "synthetic":
+            return DlqV1(run_id=record.run_id, event_id=record.event_id, reason="demo_key_real_data",
+                         raw=line, raw_ref=raw_ref)
+        reason = privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
+        if reason:
+            return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
         return record
-    reason = privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
-    if reason:
-        return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
-    return record
+    except Exception:   # one bad record must not stop the job
+        return DlqV1(run_id=None, event_id=None, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
 def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:
@@ -55,7 +66,7 @@ def run_local(cfg: Config, raw_records: Iterable, key: bytes | None = None) -> R
         elif isinstance(item, dict):
             import json
             item = json.dumps(item)
-        out = screen(cfg, item)
+        out = screen(cfg, item, demo_key=key == DEMO_KEY)
         if isinstance(out, RawV1):
             out = finish(cfg, key, seen[dedupe.state_key(out)], out)
         {StateV1: result.states, DlqV1: result.dlq, AuditV1: result.audit}[type(out)].append(out)

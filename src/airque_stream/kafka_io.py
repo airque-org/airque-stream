@@ -57,7 +57,8 @@ def read_range(bootstrap: str, topic: str, start: dict[int, int], end: dict[int,
             if partition not in wanted:
                 continue
             if message.offset() < wanted[partition]:
-                values.append(message.value().decode("utf-8"))
+                value = message.value()
+                values.append(None if value is None else value.decode("utf-8", "replace"))
             if message.offset() >= wanted[partition] - 1:
                 del wanted[partition]
         return values

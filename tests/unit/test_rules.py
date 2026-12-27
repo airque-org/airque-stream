@@ -15,7 +15,7 @@ T0 = 1_763_208_000_000   # 2025-11-15T12:00:00Z
 
 def record(**changes):
     data = {
-        "schema_version": 1, "run_id": "r1", "event_id": "e1", "source": "synthetic",
+        "schema_version": 1, "run_id": "r1", "event_id": "e00000001", "source": "synthetic",
         "license": "synthetic", "icao24": "00aa01", "t_ms": T0, "received_ms": T0,
         "meta": {"type_code": "A320", "db_flags": 0, "category": "A3", "callsigns": ["TST101"],
                  "registration": "ZZ-TEST"},
@@ -88,10 +88,10 @@ def test_nan_and_airborne_without_altitude_are_dead_letters():
 
 
 def test_duplicate_is_per_run_and_aircraft():
-    result = run_local(CFG, [record(), record(event_id="e2"), record(run_id="r2"),
+    result = run_local(CFG, [record(), record(event_id="e00000002"), record(run_id="r2"),
                              record(icao24="00aa02"), record(t_ms=T0 + 1)])
     assert len(result.states) == 4 and result.dropped == {"duplicate": 1}
-    assert [a.event_id for a in result.audit] == ["e2"]
+    assert [a.event_id for a in result.audit] == ["e00000002"]
 
 
 def test_conversion_and_pseudonym():
@@ -120,5 +120,5 @@ def test_pseudonym_changes_each_local_day_and_with_the_key():
 
 
 def test_demo_key_refuses_real_data():
-    with pytest.raises(ValueError):
-        run_local(CFG, [record(source="adsb.lol")])
+    result = run_local(CFG, [record(source="adsb.lol")])
+    assert not result.states and result.dropped == {"demo_key_real_data": 1}

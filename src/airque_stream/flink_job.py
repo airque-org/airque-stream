@@ -9,7 +9,7 @@ from pyflink.datastream import KeyedProcessFunction, MapFunction, StreamExecutio
 from pyflink.datastream.state import MapStateDescriptor, StateTtlConfig
 from pyflink.table import StreamTableEnvironment
 
-from .config import load_config
+from .config import DEMO_KEY, load_config
 from .rules import dedupe
 from .rules.pipeline import finish, screen
 from .schemas import DlqV1, RawV1, StateV1
@@ -23,9 +23,10 @@ class Screen(MapFunction):
 
     def open(self, runtime_context):
         self.cfg = load_config()
+        self.demo = self.cfg.pseudonym_key() == DEMO_KEY
 
     def map(self, row):
-        out = screen(self.cfg, row[1])
+        out = screen(self.cfg, row[1], demo_key=self.demo)
         partition = "|".join(dedupe.state_key(out)) if isinstance(out, RawV1) else ""
         return partition, row[0], out
 

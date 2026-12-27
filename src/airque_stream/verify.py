@@ -11,7 +11,7 @@ from pathlib import Path
 from . import privacy_scan, runs
 from .adapters import synthetic
 from .config import Config
-from .rules.pipeline import run_local
+from .rules.pipeline import FATAL_REASONS, run_local
 
 OUTPUTS = ("state", "dlq", "audit")
 VOLATILE = ("received_ms",)
@@ -65,6 +65,8 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
         failures.append("Flink state differs from run_local state")
     if dict(reasons) != local.dropped:
         failures.append("Flink drop reasons differ from run_local")
+    if any(reason in reasons for reason in FATAL_REASONS):
+        failures.append("the job reported a program or setup error: " + ", ".join(FATAL_REASONS))
     if label == "synthetic" and (kept != synthetic.EXPECTED_STATES or dict(reasons) != synthetic.EXPECTED_REASONS):
         failures.append("counts differ from the synthetic sample's known numbers")
     public = data["state"] + (parquet_rows or [])
@@ -86,8 +88,8 @@ def context(cfg: Config, raw_lines) -> str:
         try:
             record = json.loads(line)
             return json.dumps({k: v for k, v in record.items() if k not in ("run_id", "received_ms")}, sort_keys=True)
-        except (ValueError, AttributeError):
-            return line
+        except (ValueError, TypeError, AttributeError, RecursionError):
+            return line or ""
 
     text = cfg.airport.model_dump_json() + "\n".join(sorted(map(stable, raw_lines)))
     return hmac.new(cfg.pseudonym_key(), text.encode(), hashlib.sha256).hexdigest()

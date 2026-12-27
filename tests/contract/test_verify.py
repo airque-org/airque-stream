@@ -14,7 +14,7 @@ CFG = load_config(Path(__file__).resolve().parents[2] / "configs" / "eddf-synthe
 
 
 def run_data():
-    raw = [line for _, line, _ in stamp(synthetic.records(), "r1", clock=lambda: 1)]
+    raw = [line for _, line, _ in stamp(synthetic.records(), "r1", clock=lambda: 4_000_000_000_000)]
     result = run_local(CFG, raw)
     return {"raw": raw, "state": [s.model_dump() for s in result.states],
             "dlq": [d.model_dump() for d in result.dlq], "audit": [a.model_dump() for a in result.audit]}
@@ -28,7 +28,7 @@ def test_complete_run_passes():
 
 def test_runs_are_compared_only_with_the_same_input_and_key(monkeypatch):
     raw = run_data()["raw"]
-    later = [line for _, line, _ in stamp(synthetic.records(), "r2", clock=lambda: 2)]
+    later = [line for _, line, _ in stamp(synthetic.records(), "r2", clock=lambda: 4_000_000_000_001)]
     first = context(CFG, raw)
     assert context(CFG, later) == first and context(CFG, raw[:-1]) != first
     monkeypatch.setenv("AIRQUE_PSEUDONYM_KEY", "k" * 32)
