@@ -182,17 +182,24 @@ producer and consumer must agree: more than `stale_after_s` apart, it reports `s
 
 ## Live sources
 
-**`live` has not been run against a real feed yet, and the tool that reconciles a live run comes in
-the next pull request.** Both sources are tested with hand-written responses only.
+**`live` and `live-verify` have not been run against a real feed yet.** Both sources are tested
+with hand-written responses, and the whole path with a made-up feed (`tests/e2e/live_fake.sh`).
 
 ```bash
-export AIRQUE_PSEUDONYM_KEY="$(openssl rand -hex 32)"    # your own key, never the demo key
-export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsbfi.yaml     # or eddf-live-adsblol.yaml
-dc="docker compose -f deploy/docker-compose.live.yml --profile tools"
-$dc up -d kafka jobmanager taskmanager && $dc run --rm --build submit && deploy/check_live_env.sh preflight
-$dc run --rm --build tools airque-stream live --minutes 30    # Ctrl-C stops it cleanly
-$dc down
+export AIRQUE_PSEUDONYM_KEY="$(openssl rand -hex 32)"    # your own key; keep this shell
+deploy/live.sh up                # Kafka, Flink, the job, preflight
+deploy/live.sh verify 35 &       # wait until it prints "ready"
+deploy/live.sh run 30            # without a number it runs until Ctrl-C
+deploy/live.sh down
 ```
+
+For adsb.lol, `export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsblol.yaml` before `up`.
+
+The data is gone within minutes, so `live-verify` reconciles while the run is going: every raw
+record must have exactly the output the same rules give, within 60 s. It ends with `PASS` only after
+`live` has ended and everything balances. It finds lost, repeated and misrouted records, not a wrong
+rule. `late` means a point arrived after a newer one of the same aircraft had already been let out
+or was more than 2 s ahead; it goes to the dead letter topic and is not drawn.
 
 | source | data terms | default interval |
 |---|---|---|
@@ -213,6 +220,12 @@ Their terms can change: read them before you run this. adsb.fi says nothing abou
   everything in memory is gone: `down`, `up`, start `live` again. One `live` at a time.
 - After more than 10 minutes without the job, records are deleted before they are read, silently.
 - At an interval of 180 s every adsb.lol point is a segment of its own.
+
+**When a rule raises an error**, the job fails instead of skipping records: it restarts 10 times and
+then stays `FAILED`. `live` does not notice, `live-verify` fails with a missing output. Stop `live`,
+read the exception in the Flink UI (<http://127.0.0.1:8082>; it may quote data, so do not copy it
+anywhere), then `deploy/live.sh down`, fix the rule, `up` and start again. Everything still in memory
+is lost: records not yet processed and the buffered points.
 
 ## Licences and data boundary
 
