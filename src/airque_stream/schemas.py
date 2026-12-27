@@ -32,6 +32,7 @@ class Point(_Model):
     vert_rate_fpm: float | None = Field(default=None, ge=-40_000, le=40_000)
     flags: int = Field(default=0, ge=0)
     position_source: str | None = None
+    position_age_ms: int | None = Field(default=None, ge=0)   # live only: how old the position was
 
 
 class RawV1(_Model):
@@ -44,6 +45,7 @@ class RawV1(_Model):
     icao24: str = Field(pattern=r"^~?[0-9a-f]{6}$")
     t_ms: int = Field(gt=946_684_800_000, lt=4_102_444_800_000)   # 2000 .. 2100
     received_ms: int = Field(ge=0)
+    now_ms: int | None = Field(default=None, ge=0)   # live only: the source's clock at this response
     meta: Meta
     point: Point
 

@@ -32,13 +32,22 @@ def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
         if demo_key and record.source != "synthetic":
             return DlqV1(run_id=record.run_id, event_id=record.event_id, reason="demo_key_real_data",
                          raw=line, raw_ref=raw_ref)
-        reason = privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
+        reason = (privacy.exclusion_reason(record) or geofence.geofence_reason(cfg.airport, record)
+                  or _stale_position(cfg, record))
         if reason:
             return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
         return record
     except Exception:   # one bad record must not stop the job
         run_id, event_id = identity(line)
         return DlqV1(run_id=run_id, event_id=event_id, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
+
+
+def _stale_position(cfg: Config, record: RawV1) -> str | None:
+    """A position older than a segment may bridge is not news. Only live records say their age."""
+    point, gap = record.point, cfg.rules.max_gap_ms
+    if point.position_age_ms is not None and point.position_age_ms > (gap.ground if point.ground else gap.air):
+        return "stale_position"
+    return None
 
 
 def partition_key(record, kafka_key: str | None, raw_ref: str) -> str:

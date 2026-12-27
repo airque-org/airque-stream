@@ -39,6 +39,7 @@ class Source(_Model):
     kind: Literal["replay", "synthetic", "live-adsbfi", "live-adsblol"]
     speed: float = Field(default=0, ge=0)
     stale_after_ms: int = Field(default=30_000, gt=0)
+    poll_interval_s: float | None = Field(default=None, gt=0)   # live only; default depends on the source
 
 
 class Gap(_Model):
@@ -94,6 +95,12 @@ class Config(_Model):
         if self.source.kind.startswith("live-") and (
                 not self.kafka.topic_prefix.startswith("live") or self.storage.parquet):
             raise ValueError("a live source needs a topic_prefix starting with 'live' and storage.parquet: false")
+        if self.source.kind.startswith("live-") and self.source.poll_interval_s is not None:
+            from .adapters.live import PROVIDERS
+
+            least = PROVIDERS[self.source.kind].min_interval_s
+            if self.source.poll_interval_s < least:
+                raise ValueError(f"source.poll_interval_s must be at least {least} for {self.source.kind}")
         if self.privacy.mode != "strict":
             raise ValueError("privacy.mode 'internal' is not implemented yet (Phase 2)")
         if self.bridge.enabled:

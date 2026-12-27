@@ -143,7 +143,7 @@ observation after a gap, and dropping it would remove much of the ground track.
 - State expires after 1 day (15 minutes in the live environment). In a replay where one aircraft is
   silent for more than 24 h while the job waits, its buffered points are lost and `verify` reports
   them as missing.
-- Raw and state have 3 partitions, parallelism 2. No live sources, no SSE bridge.
+- Raw and state have 3 partitions, parallelism 2. No SSE bridge.
 - The job state of earlier versions cannot be reused: run `down` before upgrading.
 - `phase` is always `unknown`; `height_normal_m` is always null. Heights are source heights.
 - One replay at a time: dead letters without a readable `run_id` are attributed by topic offset.
@@ -165,7 +165,7 @@ Delivery is at least once: deduplicate by `(run_id, event_id)`. `replay --load` 
 synthetic sample and `--rate N` limits messages per second.
 
 `deploy/docker-compose.live.yml` keeps Kafka data and checkpoints in memory and switches container
-logs and core dumps off, for feeds that must not be stored. No live feed is connected yet.
+logs and core dumps off, for feeds that must not be stored.
 
 - Kafka deletes its data within about 12 minutes. Flink memory and checkpoints hold the latest
   points of each aircraft and drop them on that aircraft's `end`. If a producer exits abnormally,
@@ -178,7 +178,41 @@ logs and core dumps off, for feeds that must not be stored. No live feed is conn
 The `status` topic carries heartbeats. `StateConsumer(on_status=...)` reports a source that stops
 sending them; a new `run_id` means the screen should be cleared. `on_status` needs `airport`. The clocks of
 producer and consumer must agree: more than `stale_after_s` apart, it reports `stale` all the time.
-No producer sends heartbeats yet.
+`airque-stream live` sends them.
+
+## Live sources
+
+**`live` has not been run against a real feed yet, and the tool that reconciles a live run comes in
+the next pull request.** Both sources are tested with hand-written responses only.
+
+```bash
+export AIRQUE_PSEUDONYM_KEY="$(openssl rand -hex 32)"    # your own key, never the demo key
+export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsbfi.yaml     # or eddf-live-adsblol.yaml
+dc="docker compose -f deploy/docker-compose.live.yml --profile tools"
+$dc up -d kafka jobmanager taskmanager && $dc run --rm --build submit && deploy/check_live_env.sh preflight
+$dc run --rm --build tools airque-stream live --minutes 30    # Ctrl-C stops it cleanly
+$dc down
+```
+
+| source | data terms | default interval |
+|---|---|---|
+| [adsb.fi](https://adsb.fi/) open data | personal, non-commercial use only; name adsb.fi and link to it | 5 s |
+| [adsb.lol](https://adsb.lol/) | ODbL 1.0; without `ADSBLOL_API_KEY`, 500 requests a day per address | 180 s |
+
+Their terms can change: read them before you run this. adsb.fi says nothing about storing its data.
+`live` refuses to start without your key or with topics that keep data too long. It stops on HTTP
+400, 401, 403, 404 or a redirect, and backs off on 429, 5xx and network errors.
+
+- A response whose clock is more than 30 s off this machine's is ignored as a whole.
+- An aircraft has no callsign until the source has sent one; until then it is dropped.
+- When an aircraft is first marked as military (or otherwise private) later, what was already sent
+  cannot be taken back.
+- A restart is a new `run_id`, and every aircraft begins a new segment. After an abnormal exit the
+  last point of each aircraft, still buffered, is never written.
+- Only a killed TaskManager recovers. After a restart of Kafka, the JobManager or the machine,
+  everything in memory is gone: `down`, `up`, start `live` again. One `live` at a time.
+- After more than 10 minutes without the job, records are deleted before they are read, silently.
+- At an interval of 180 s every adsb.lol point is a segment of its own.
 
 ## Licences and data boundary
 
