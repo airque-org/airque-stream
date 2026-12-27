@@ -13,3 +13,5 @@ out/
 *.tar
 *.tar.*
 .env
+out-recovery/
+out-live/

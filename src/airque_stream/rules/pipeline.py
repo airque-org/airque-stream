@@ -23,11 +23,11 @@ FATAL_REASONS = ("demo_key_real_data", "internal_error")
 
 
 def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
-           demo_key: bool = False) -> RawV1 | ControlV1 | DlqV1 | AuditV1:
+           demo_key: bool = False) -> RawV1 | ControlV1 | SourceStatusV1 | DlqV1 | AuditV1:
     """Stateless rules: validate, privacy, geofence. RawV1 and ControlV1 results go on to the track."""
     try:
         record = validate(line, raw_ref)
-        if isinstance(record, (DlqV1, ControlV1)):
+        if isinstance(record, (DlqV1, ControlV1, SourceStatusV1)):
             return record
         if demo_key and record.source != "synthetic":
             return DlqV1(run_id=record.run_id, event_id=record.event_id, reason="demo_key_real_data",
@@ -41,12 +41,26 @@ def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
         return DlqV1(run_id=run_id, event_id=event_id, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
+def partition_key(record, kafka_key: str | None, raw_ref: str) -> str:
+    """The Flink key of a screen() result. Points and controls of one aircraft share its state.
+
+    Everything else holds no state, so any key gives the same result: spread it over the subtasks.
+    """
+    if isinstance(record, (RawV1, ControlV1)):
+        return "|".join(track.state_key(record))
+    if isinstance(record, SourceStatusV1):
+        return "status"   # one subtask, so heartbeats stay in order
+    return kafka_key or raw_ref
+
+
 def apply(cfg: Config, key: bytes, tracks: dict, line: str | None, raw_ref: str | None = None):
     """All rules for one input line. `tracks` maps track.state_key() to its TrackState.
 
     Returns (what screen() made of the line, the records that can be let out now).
     """
     record = screen(cfg, line, raw_ref, demo_key=key == DEMO_KEY)
+    if isinstance(record, SourceStatusV1):   # passed on to the status topic, not an input record
+        return record, []
     if isinstance(record, ControlV1):
         which = track.state_key(record)
         state = tracks.pop(which, None) if record.control == "end" else tracks.get(which)

@@ -9,7 +9,7 @@ from math import cos, hypot, radians
 
 from .config import Config
 from .rules.pipeline import apply
-from .schemas import AuditV1, ControlV1, DlqV1, StateV1
+from .schemas import AuditV1, ControlV1, DlqV1, SourceStatusV1, StateV1
 
 TOPIC_OF = {StateV1: "state", DlqV1: "dlq", AuditV1: "audit"}
 
@@ -79,6 +79,8 @@ class Ledger:
     def raw(self, line: str | None, raw_ref: str) -> None:
         self._forget()
         record, outputs = apply(self.cfg, self.key, self._tracks, line, raw_ref)
+        if isinstance(record, SourceStatusV1):
+            return
         if isinstance(record, ControlV1):
             self._controls += 1
         else:

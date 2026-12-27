@@ -1,0 +1,155 @@
+# Live environment. Kafka data and checkpoints are held in memory only; nothing is written to Parquet.
+# A file of its own, not an override: an override would merge with the replay volumes and ports.
+# The host must have no swap. Never suspend or snapshot the machine while it runs.
+# Run deploy/check_live_env.sh preflight before feeding it.
+name: airque-live
+
+x-common: &common
+  logging: {driver: "none"}   # container logs are files on disk
+  ulimits: {core: 0}
+
+x-airque-env: &airque-env
+  AIRQUE_CONFIG: /app/configs/${AIRQUE_LIVE_CONFIG_FILE:-eddf-live-synthetic.yaml}
+  AIRQUE_KAFKA_BOOTSTRAP: kafka:9092
+  AIRQUE_PSEUDONYM_KEY: ${AIRQUE_PSEUDONYM_KEY:-}
+
+x-flink: &flink
+  <<: *common
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile.flink
+  image: airque-stream-flink:0.1.0
+  volumes:
+    - checkpoints:/checkpoints
+    - ../configs:/app/configs:ro
+  tmpfs:
+    - /tmp:size=256m
+    - /opt/flink/log:size=32m,uid=9999
+  environment:
+    <<: *airque-env
+    AIRQUE_STATE_TTL_MIN: "15"
+    FLINK_PROPERTIES: |
+      jobmanager.rpc.address: jobmanager
+      taskmanager.numberOfTaskSlots: 2
+      parallelism.default: 2
+      python.client.executable: /opt/pyflink/bin/python
+      python.executable: /opt/pyflink/bin/python
+      execution.checkpointing.dir: file:///checkpoints
+      restart-strategy.type: fixed-delay
+      restart-strategy.fixed-delay.attempts: 10
+      restart-strategy.fixed-delay.delay: 3 s
+      heartbeat.interval: 2 s
+      heartbeat.timeout: 10 s
+      io.tmp.dirs: /tmp
+      state.backend.type: hashmap
+
+x-kafka-memory: &kafka-memory   # also covers every volume path the image declares
+  tmpfs:
+    - /var/lib/kafka/data:size=256m,mode=0700,uid=1000
+    - /tmp:size=64m
+    - /opt/kafka/logs:size=32m,uid=1000
+    - /etc/kafka/secrets:size=1m
+    - /mnt/shared/config:size=1m
+
+services:
+  kafka:
+    <<: [*common, *kafka-memory]
+    image: apache/kafka:4.3.2
+    mem_limit: 1g
+    memswap_limit: 1g
+    ports:
+      - "127.0.0.1:${AIRQUE_LIVE_KAFKA_PORT:-29093}:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,HOST://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,HOST://localhost:${AIRQUE_LIVE_KAFKA_PORT:-29093}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_HEAP_OPTS: -Xms256m -Xmx512m
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_LOG_RETENTION_CHECK_INTERVAL_MS: 30000
+      KAFKA_LOG_SEGMENT_DELETE_DELAY_MS: 1000
+      KAFKA_LOG_INDEX_SIZE_MAX_BYTES: 262144
+    healthcheck:
+      test: /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  topics:
+    <<: [*common, *kafka-memory]
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka: {condition: service_healthy}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        # Deleted after about 12 minutes at most: 1 min per segment + 10 min retention + 30 s check.
+        for topic in raw:3 state:3 dlq:1 audit:1 status:1; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
+            --topic live.$${topic%:*}.v1 --partitions $${topic#*:} --replication-factor 1 \
+            --config cleanup.policy=delete --config retention.ms=600000 --config segment.ms=60000 \
+            --config segment.bytes=4194304 --config retention.bytes=16777216 \
+            --config file.delete.delay.ms=1000 --config message.timestamp.type=LogAppendTime
+        done
+
+  jobmanager:
+    <<: *flink
+    command: jobmanager
+    mem_limit: 2g
+    memswap_limit: 2g
+    ports:
+      - "127.0.0.1:${AIRQUE_LIVE_UI_PORT:-8082}:8081"
+
+  taskmanager:
+    <<: *flink
+    command: taskmanager
+    depends_on: [jobmanager]
+    mem_limit: 3g
+    memswap_limit: 3g
+
+  submit:
+    <<: *flink
+    depends_on:
+      topics: {condition: service_completed_successfully}
+      jobmanager: {condition: service_started}
+      taskmanager: {condition: service_started}
+    command:
+      - bash
+      - -ec
+      - |
+        until jobs=$$(flink list -m jobmanager:8081 2>/dev/null); do sleep 2; done
+        if job=$$(echo "$$jobs" | grep 'airque-stream-etl ('); then
+          case "$$job" in
+            *"(RUNNING)"*) echo "job already running" ;;
+            *) echo "job exists but is not running, not submitting: $$job"; exit 1 ;;
+          esac
+        else
+          flink run -d -m jobmanager:8081 -py /opt/airque/run_job.py
+        fi
+
+  tools:   # one-off commands against this environment (synthetic replay, verify, checks)
+    <<: *common
+    profiles: [tools]
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.app
+    image: airque-stream-app:0.1.0
+    environment: *airque-env
+    working_dir: /app
+    tmpfs: [/tmp:size=64m]
+    volumes:
+      - ../configs:/app/configs:ro
+      - ${AIRQUE_LIVE_OUT_DIR:-../out-live}:/app/out   # run manifests only: ids and offsets
+
+volumes:
+  checkpoints:   # in memory, shared by both Flink containers; survives a killed taskmanager
+    driver_opts: {type: tmpfs, device: tmpfs, o: "size=64m,uid=9999,mode=0700"}

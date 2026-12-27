@@ -5,7 +5,7 @@ import types
 
 import pytest
 
-from airque_stream import runs
+from airque_stream import cli, runs
 from airque_stream.adapters import synthetic
 from airque_stream.config import ConfigError
 
@@ -89,3 +89,43 @@ def test_a_failure_after_sending_is_recorded_too(broker):
 def test_a_run_still_sending_is_refused():
     with pytest.raises(RuntimeError, match="sending"):
         runs.require_sent({"run_id": "r1", "status": "sending"})
+
+
+def test_manifests_are_replaced_not_rewritten(broker, monkeypatch):
+    cfg, _, _ = broker
+    manifest = runs.replay(cfg, synthetic.records(), "a")
+    monkeypatch.setattr("os.replace", lambda *_: (_ for _ in ()).throw(OSError("full disk")))
+    with pytest.raises(OSError):
+        runs.write(cfg, {**manifest, "status": "failed"}, latest=True)
+    assert runs.read(cfg)["status"] == "sent"
+    assert not list(runs._directory(cfg).glob("*.tmp"))
+
+
+def test_each_write_has_its_own_temporary_file(broker, monkeypatch):
+    cfg, _, _ = broker
+    used, replace = [], runs.os.replace
+    monkeypatch.setattr("os.replace", lambda a, b: (used.append(a.name), replace(a, b)))
+    for run_id in ("r1", "r2"):
+        runs.write(cfg, {"run_id": run_id}, latest=True)
+    assert len(set(used)) == len(used) == 4
+
+
+@pytest.mark.parametrize("args", [["--rate", "-1"], ["--load-flushes", "1"], ["--load", "--path", "x"]])
+def test_replay_refuses_options_that_do_not_fit(args):
+    with pytest.raises(SystemExit, match="rate|--load"):
+        cli.main(["replay", *args])
+
+
+def test_flush_controls_in_the_input_are_not_counted_as_records(broker):
+    cfg, _, sent = broker
+    manifest = runs.replay(cfg, synthetic.load(aircraft=2, flushes=2), "f")
+    assert (manifest["sent"], manifest["controls"]) == (len(sent) - 6, 4 + 2)
+
+
+def test_rate_limits_the_replay(broker, monkeypatch):
+    cfg, _, _ = broker
+    now = [0.0]
+    monkeypatch.setattr(runs.time, "time", lambda: now[0])
+    monkeypatch.setattr(runs.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    runs.replay(cfg, synthetic.records(), "a", rate=100)
+    assert now[0] == pytest.approx((synthetic.EXPECTED_RAW - 1) / 100)

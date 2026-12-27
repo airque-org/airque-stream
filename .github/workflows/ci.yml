@@ -21,3 +21,5 @@ jobs:
       - run: python -m compileall -q src deploy
       - run: python scripts/scan_paths.py
       - run: docker compose -f deploy/docker-compose.yml --profile demo config -q
+      - run: docker compose -f deploy/docker-compose.live.yml --profile tools config -q
+      - run: bash -n deploy/check_live_env.sh tests/e2e/recovery.sh

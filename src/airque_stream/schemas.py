@@ -57,11 +57,15 @@ class ControlV1(_Model):
 
 
 class SourceStatusV1(_Model):
+    """Whether the source delivers. A poller also sends it as a heartbeat through raw to status."""
     schema_version: Literal[1] = 1
+    control: Literal["status"] = "status"
     run_id: str
     airport: str
     source: str
-    status: Literal["ok", "stale"]
+    status: Literal["ok", "stale", "ended"]
+    sent_ms: int | None = None        # when the heartbeat left the sender
+    records_sent: int | None = None   # raw records sent so far in this run
     at_ms: int                    # when the status changed
     last_data_ms: int | None      # time of the last valid data
     detail: str | None = None

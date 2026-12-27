@@ -1,0 +1,23 @@
+config_version: 1
+airport:
+  icao: EDDF
+  timezone: Europe/Berlin
+  ground: {lat: 50.0333, lon: 8.5706, radius_m: 5000}
+  air: {lat: 50.027615, lon: 8.545555, radius_m: 30000}
+source:
+  kind: synthetic
+  speed: 0          # 0 = as fast as possible, 1 = original speed
+  stale_after_ms: 30000
+rules:
+  max_disorder_ms: 10000                    # a point this much older than the newest is still sorted in
+  max_gap_ms: {ground: 15000, air: 20000}   # a longer silence starts a new segment
+  max_step: {ground_mps: 120, air_mps: 400, tolerance_m: 25}   # a longer step is marked position_jump
+privacy:
+  mode: strict
+  key_env: AIRQUE_PSEUDONYM_KEY
+kafka:
+  bootstrap: localhost:29092
+  topic_prefix: live   # invented records only: tests of the live environment
+storage:
+  parquet: false
+  path: ./out

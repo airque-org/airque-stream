@@ -39,3 +39,10 @@ def test_times_from_the_future_and_control_messages_are_ignored():
     lines = [line(1_500_000_000_000), line(3_000_000_000_000), line(1_600_000_000_000, control="end"),
              line("late"), "not json", None]
     assert [e.status for e in replay_statuses(lines, "EDDF", 30_000)] == ["ok"]
+
+
+def test_silence_of_exactly_the_threshold_is_not_an_outage():
+    clock = SourceClock("r1", "EDDF", "synthetic", 30_000)
+    clock.data(1_000)
+    assert clock.tick(31_000) == [] and clock.data(31_000) == []
+    assert [e.status for e in clock.data(61_001)] == ["stale", "ok"]

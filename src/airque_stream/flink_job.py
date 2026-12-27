@@ -4,6 +4,8 @@ Submit with deploy/run_job.py. Configuration comes from $AIRQUE_CONFIG in every 
 """
 from __future__ import annotations
 
+import os
+
 from pyflink.common import Row, Time, Types
 from pyflink.datastream import KeyedProcessFunction, MapFunction, StreamExecutionEnvironment
 from pyflink.datastream.state import StateTtlConfig, ValueStateDescriptor
@@ -11,8 +13,8 @@ from pyflink.table import StreamTableEnvironment
 
 from .config import DEMO_KEY, load_config
 from .rules import track
-from .rules.pipeline import screen
-from .schemas import ControlV1, DlqV1, RawV1, StateV1
+from .rules.pipeline import partition_key, screen
+from .schemas import ControlV1, DlqV1, RawV1, SourceStatusV1, StateV1
 
 JOB_NAME = "airque-stream-etl"
 OUTPUT = Types.ROW_NAMED(["kind", "k", "v"], [Types.STRING(), Types.STRING(), Types.STRING()])
@@ -26,9 +28,10 @@ class Screen(MapFunction):
         self.demo = self.cfg.pseudonym_key() == DEMO_KEY
 
     def map(self, row):
-        out = screen(self.cfg, row[1], f"raw-{row[2]}-{row[3]}", demo_key=self.demo)
-        partition = "|".join(track.state_key(out)) if isinstance(out, (RawV1, ControlV1)) else ""
-        return partition, row[0], out, row[1] if isinstance(out, RawV1) else None
+        raw_ref = f"raw-{row[2]}-{row[3]}"
+        out = screen(self.cfg, row[1], raw_ref, demo_key=self.demo)
+        line = row[1] if isinstance(out, (RawV1, SourceStatusV1)) else None
+        return partition_key(out, row[0], raw_ref), row[0], out, line
 
 
 class Track(KeyedProcessFunction):
@@ -39,11 +42,15 @@ class Track(KeyedProcessFunction):
         self.key = self.cfg.pseudonym_key()
         descriptor = ValueStateDescriptor("track_v2", Types.STRING())
         # Only cleans up after runs that never sent "end".
-        descriptor.enable_time_to_live(StateTtlConfig.new_builder(Time.days(1)).build())
+        ttl_min = int(os.environ.get("AIRQUE_STATE_TTL_MIN") or 24 * 60)
+        descriptor.enable_time_to_live(StateTtlConfig.new_builder(Time.minutes(ttl_min)).build())
         self.state = runtime_context.get_state(descriptor)
 
     def process_element(self, value, context):
         _, key, record, line = value
+        if isinstance(record, SourceStatusV1):   # as it came in, keyed by airport
+            yield Row("status", record.airport, line)
+            return
         outputs = [record]
         if isinstance(record, RawV1):
             state = track.load(self.state.value())
@@ -75,7 +82,8 @@ def _kafka_table(t, cfg, name, extra="", columns=""):
           'topic' = '{cfg.topic(name)}',
           'properties.bootstrap.servers' = '{cfg.kafka.bootstrap}',
           'key.format' = 'raw', 'key.fields' = 'k',
-          'value.format' = 'raw', 'value.fields-include' = 'EXCEPT_KEY'
+          'value.format' = 'raw', 'value.fields-include' = 'EXCEPT_KEY',
+          'sink.delivery-guarantee' = 'at-least-once'
           {extra})""")
 
 
@@ -83,7 +91,7 @@ def main():
     cfg = load_config()
     cfg.pseudonym_key()   # fail at submission, not inside a task
     env = StreamExecutionEnvironment.get_execution_environment()
-    env.enable_checkpointing(10_000)   # every 10 s; recovery is Phase 2
+    env.enable_checkpointing(5_000)   # where to and how to restart: FLINK_PROPERTIES in compose
     t = StreamTableEnvironment.create(env)
     t.get_config().set("pipeline.name", JOB_NAME)
     _kafka_table(t, cfg, "raw", f""",
@@ -91,7 +99,7 @@ def main():
           'scan.startup.mode' = 'group-offsets',
           'properties.auto.offset.reset' = 'earliest'""", columns=""",
           p INT METADATA FROM 'partition' VIRTUAL, o BIGINT METADATA FROM 'offset' VIRTUAL""")
-    for name in ("state", "dlq", "audit"):
+    for name in ("state", "dlq", "audit", "status"):
         _kafka_table(t, cfg, name)
 
     out = (t.to_data_stream(t.from_path("raw_t"))
@@ -100,6 +108,6 @@ def main():
            .process(Track(), output_type=OUTPUT))
     t.create_temporary_view("routed", t.from_data_stream(out))
     statements = t.create_statement_set()
-    for name in ("state", "dlq", "audit"):
+    for name in ("state", "dlq", "audit", "status"):
         statements.add_insert_sql(f"INSERT INTO {name}_t SELECT k, v FROM routed WHERE kind = '{name}'")
     statements.execute()

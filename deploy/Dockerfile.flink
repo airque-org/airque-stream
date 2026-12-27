@@ -16,5 +16,6 @@ COPY pyproject.toml README.md /opt/airque/
 COPY src /opt/airque/src
 COPY deploy/run_job.py /opt/airque/run_job.py
 RUN /opt/pyflink/bin/pip install --no-cache-dir /opt/airque
+RUN mkdir -p /checkpoints && chown flink:flink /checkpoints
 ENV PATH="/opt/pyflink/bin:${PATH}"
 USER flink

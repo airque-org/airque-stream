@@ -106,8 +106,8 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
         failures.append(f"{report['conflicts']} repeated outputs with different content")
     if report["raw_duplicates"]:
         failures.append(f"the input repeats an event_id {report['raw_duplicates']} times")
-    if any(reason in reasons for reason in FATAL_REASONS):
-        failures.append("the job reported a program or setup error: " + ", ".join(FATAL_REASONS))
+    if fatal := [reason for reason in FATAL_REASONS if reason in reasons]:
+        failures.append("the job reported a program or setup error: " + ", ".join(fatal))
     lines = [line for line, _ in data["raw"]]
     outages = replay_statuses(lines, cfg.airport.icao, cfg.source.stale_after_ms, data.get("run_id"))
     pieces = segments(states)
@@ -119,8 +119,11 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
              "step_violations": step_violations(cfg, states)}
     if shape["step_violations"]:
         failures.append(f"{shape['step_violations']} neighbouring points in one segment break the step rule")
-    if label == "synthetic" and (report["state"] != synthetic.EXPECTED_STATES or reasons != synthetic.EXPECTED_REASONS
-                                 or {k: shape[k] for k in synthetic.EXPECTED_SHAPE} != synthetic.EXPECTED_SHAPE):
+    known = {"synthetic": {"states": synthetic.EXPECTED_STATES, "reasons": synthetic.EXPECTED_REASONS,
+                           "shape": synthetic.EXPECTED_SHAPE},
+             "synthetic-load": synthetic.EXPECTED_LOAD}.get(label)
+    if known and (report["state"] != known["states"] or reasons != known["reasons"]
+                  or {k: shape[k] for k in known["shape"]} != known["shape"]):
         failures.append("counts differ from the synthetic sample's known numbers")
     public = data["state"] + [data.get("state_keys", [])] + (parquet_rows or [])
     found = privacy_scan.leaks(lines, public)
@@ -158,7 +161,7 @@ def table(report: dict) -> str:
         rows += [(f"{title}: {reason}", n) for reason, n in sorted(report[key].items(), key=lambda x: (-x[1], x[0]))]
     lines = [f"{name:<34}{n:>9}{n / total:>8.1%}" for name, n in rows]
     lines.append(f"raw = state + dlq + audit : {report['raw']} = {report['state']} + {report['dlq']} + {report['audit']}")
-    lines.append(f"end messages : {report['controls']}, source outages : {report['stale']}")
+    lines.append(f"control messages : {report['controls']}, source outages : {report['stale']}")
     lines.append(f"aircraft : {report['aircraft']}, segments : {report['segments']} "
                  f"({report['single_point_segments']} of one point), step rule violations : {report['step_violations']}")
     lines.append("segment flags : " + (", ".join(f"{k} {n}" for k, n in report["flags"].items()) or "none"))
@@ -184,7 +187,7 @@ def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict
     if report["matches_earlier_run"] is False:
         report["failures"].append("result differs from an earlier run of the same input")
     if report["controls"] != manifest["controls"]:
-        report["failures"].append(f"{manifest['controls']} end messages sent, {report['controls']} in the raw topic")
+        report["failures"].append(f"{manifest['controls']} control messages sent, {report['controls']} in the raw topic")
     if report["source_status"] != manifest["source_status"]:
         report["failures"].append("source outages differ between replay and the raw topic")
     report["seconds"] = manifest.get("seconds")   # None: never complete

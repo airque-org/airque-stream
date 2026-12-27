@@ -33,14 +33,25 @@ def cmd_replay(args):
     from .adapters import synthetic
     from .adapters.replay import read_lines
 
+    if args.rate < 0:
+        raise SystemExit("--rate must not be negative")
+    if args.load_flushes and not args.load:
+        raise SystemExit("--load-flushes needs --load")
+    if args.load and args.path:
+        raise SystemExit("give --path or --load, not both")
     cfg = load_config(args.config)
     if args.path:
-        manifest = runs.replay(cfg, read_lines(args.path), Path(args.path).name)
-    elif cfg.source.kind == "synthetic":
-        manifest = runs.replay(cfg, synthetic.records(), "synthetic")
-    else:
+        lines, label = read_lines(args.path), Path(args.path).name
+    elif cfg.source.kind != "synthetic":
         raise SystemExit("--path is required unless source.kind is synthetic")
-    print(f"sent {manifest['sent']} records as {manifest['run_id']}, then {manifest['controls']} end messages")
+    elif args.load:
+        lines = synthetic.load(flushes=args.load_flushes)
+        # With flushes the counts differ from the plain sample's, so verify gets another label.
+        label = "synthetic-load-flush" if args.load_flushes else "synthetic-load"
+    else:
+        lines, label = synthetic.records(), "synthetic"
+    manifest = runs.replay(cfg, lines, label, args.rate)
+    print(f"sent {manifest['sent']} records and {manifest['controls']} control messages as {manifest['run_id']}")
 
 
 def cmd_sink(args):
@@ -84,6 +95,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = command("replay", cmd_replay, "send a slice (or the synthetic sample) to Kafka")
     sub.add_argument("--path")
+    sub.add_argument("--load", action="store_true", help="the large synthetic sample")
+    sub.add_argument("--load-flushes", type=int, default=0, help="flush controls per aircraft in that sample")
+    sub.add_argument("--rate", type=float, default=0, help="messages per second (0: as fast as possible)")
 
     for name, function, help in (("sink", cmd_sink, "write the state of a run to Parquet"),
                                  ("verify", cmd_verify, "check the accounts of a run")):
