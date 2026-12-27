@@ -2,6 +2,8 @@
 .venv
 data
 out
+out-recovery
+out-live
 **/__pycache__
 **/*.egg-info
 **/.env
