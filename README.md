@@ -125,6 +125,9 @@ observation after a gap, and dropping it would remove much of the ground track.
 
 ## Licences and data boundary
 
+- **Attribution travels with the data.** Parquet files carry `airque.source`, `airque.license` and
+  `airque.attribution` in their schema metadata. `StateV1` has no licence field: whoever consumes
+  the Kafka topic must meet the attribution duties of each record's `source` (`ATTRIBUTION.md`).
 - **Code:** MIT.
 - **adsb.lol data and anything derived from it:** ODbL 1.0, attribution and share-alike
   (`LICENSE-DATA`, `ATTRIBUTION.md`). No data is included in this repository.

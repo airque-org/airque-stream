@@ -60,3 +60,14 @@ def test_parquet_is_written_without_repeats(tmp_path):
     path = tmp_path / "s.parquet"
     assert write_parquet(states + states[:3], path) == len(states)
     assert pq.read_table(path).num_rows == len(states) and list(tmp_path.iterdir()) == [path]
+
+
+@pytest.mark.parametrize("source,licence", [("synthetic", "synthetic"), ("adsb.lol", "ODbL-1.0")])
+def test_parquet_names_source_licence_and_attribution(tmp_path, source, licence):
+    pq = pytest.importorskip("pyarrow.parquet")
+    from airque_stream.sink import write_parquet
+
+    write_parquet([{**s, "source": source} for s in run_data()["state"]], tmp_path / "s.parquet")
+    found = pq.read_schema(tmp_path / "s.parquet").metadata
+    assert (found[b"airque.source"], found[b"airque.license"]) == (source.encode(), licence.encode())
+    assert found[b"airque.attribution"]

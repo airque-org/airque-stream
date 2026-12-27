@@ -17,6 +17,18 @@ def parquet_path(cfg: Config, run_id: str) -> Path:
     return Path(cfg.storage.path) / "state" / f"state.v1-{run_id}.parquet"
 
 
+# Licence and attribution per value of StateV1.source. They travel with the file (see ATTRIBUTION.md).
+LICENCES = {"adsb.lol": ("ODbL-1.0", "adsb.lol contributors, https://opendatacommons.org/licenses/odbl/1-0/"),
+            "synthetic": ("synthetic", "invented records of airque-stream")}
+
+
+def provenance(states: list[dict]) -> dict[str, str]:
+    sources = sorted({s["source"] for s in states})
+    known = [LICENCES.get(source, ("unknown", source)) for source in sources]
+    return {"airque.source": ", ".join(sources), "airque.license": ", ".join(k[0] for k in known),
+            "airque.attribution": "; ".join(k[1] for k in known)}
+
+
 def write_parquet(states: list[dict], path: Path) -> int:
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -26,8 +38,9 @@ def write_parquet(states: list[dict], path: Path) -> int:
              "lat_deg": number, "height_source_m": number, "height_normal_m": number,
              "heading_deg_true": number, "ground_speed_mps": number, "vertical_rate_mps": number,
              "quality_flags": pa.list_(text)}
-    schema = pa.schema([(name, types.get(name, text)) for name in StateV1.model_fields])
     ordered = sorted(dedupe_output(states)[0], key=lambda s: (s["t_ms"], s["aircraft_id"]))
+    schema = pa.schema([(name, types.get(name, text)) for name in StateV1.model_fields],
+                       metadata=provenance(ordered))
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(path.name + ".tmp")
     pq.write_table(pa.Table.from_pylist(ordered, schema=schema), temporary)
