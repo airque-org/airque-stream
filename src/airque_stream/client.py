@@ -56,6 +56,8 @@ class StateConsumer:
                  stale_after_s: float = 30):
         from . import kafka_io
 
+        if on_status is not None and airport is None:
+            raise ValueError("on_status needs an airport: heartbeats of two airports cannot be followed as one")
         self.airport, self.idle_timeout = airport, idle_timeout
         self._consumer = kafka_io.consumer(bootstrap, f"airque-stream-client-{uuid.uuid4().hex}",
                                            **{"auto.offset.reset": "earliest"})

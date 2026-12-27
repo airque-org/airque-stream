@@ -99,9 +99,12 @@ def write(cfg: Config, manifest: dict, latest: bool = False) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     text = json.dumps(manifest, indent=1)
     for name in [f"{manifest['run_id']}.json"] + (["last.json"] if latest else []):
-        temporary = directory / f"{name}.tmp"
-        temporary.write_text(text, encoding="utf-8")
-        os.replace(temporary, directory / name)   # a reader never sees half a manifest
+        temporary = directory / f"{name}.{uuid.uuid4().hex}.tmp"   # two replays both write last.json
+        try:
+            temporary.write_text(text, encoding="utf-8")
+            os.replace(temporary, directory / name)   # a reader never sees half a manifest
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 def read(cfg: Config, run_id: str | None = None) -> dict:

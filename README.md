@@ -140,7 +140,7 @@ observation after a gap, and dropping it would remove much of the ground track.
   and they are never written.
 - Recovery is tested for a killed TaskManager only, not a JobManager crash, a Kafka crash or a
   power loss.
-- State expires after 1 day (1 hour in the live environment). In a replay where one aircraft is
+- State expires after 1 day (15 minutes in the live environment). In a replay where one aircraft is
   silent for more than 24 h while the job waits, its buffered points are lost and `verify` reports
   them as missing.
 - Raw and state have 3 partitions, parallelism 2. No live sources, no SSE bridge.
@@ -162,18 +162,23 @@ observation after a gap, and dropping it would remove much of the ground track.
 The job checkpoints every 5 s and restarts after a failure; `tests/e2e/recovery.sh replay|live`
 kills the TaskManager twice during a replay and compares the result with an undisturbed run.
 Delivery is at least once: deduplicate by `(run_id, event_id)`. `replay --load` sends a larger
-synthetic sample and `--rate N` limits records per second.
+synthetic sample and `--rate N` limits messages per second.
 
 `deploy/docker-compose.live.yml` keeps Kafka data and checkpoints in memory and switches container
 logs and core dumps off, for feeds that must not be stored. No live feed is connected yet.
 
+- Kafka deletes its data within about 12 minutes. Flink memory and checkpoints hold the latest
+  points of each aircraft and drop them on that aircraft's `end`. If a producer exits abnormally,
+  run `down`: without new data Flink does not promise to clear expired state (15 minutes) on time.
 - Use a host without swap, and never suspend or snapshot the VM.
 - Whoever consumes the output of a feed such as adsb.fi must not store or redistribute it.
 - `deploy/check_live_env.sh preflight|canary` checks the running environment. `canary` takes about
-  14 minutes because it waits for the data to expire.
+  15 minutes because it waits for the data to expire.
 
 The `status` topic carries heartbeats. `StateConsumer(on_status=...)` reports a source that stops
-sending them; a new `run_id` means the screen should be cleared. No producer sends heartbeats yet.
+sending them; a new `run_id` means the screen should be cleared. `on_status` needs `airport`. The clocks of
+producer and consumer must agree: more than `stale_after_s` apart, it reports `stale` all the time.
+No producer sends heartbeats yet.
 
 ## Licences and data boundary
 

@@ -27,7 +27,7 @@ x-flink: &flink
     - /opt/flink/log:size=32m,uid=9999
   environment:
     <<: *airque-env
-    AIRQUE_STATE_TTL_MIN: "60"
+    AIRQUE_STATE_TTL_MIN: "15"
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       taskmanager.numberOfTaskSlots: 2

@@ -33,6 +33,12 @@ def cmd_replay(args):
     from .adapters import synthetic
     from .adapters.replay import read_lines
 
+    if args.rate < 0:
+        raise SystemExit("--rate must not be negative")
+    if args.load_flushes and not args.load:
+        raise SystemExit("--load-flushes needs --load")
+    if args.load and args.path:
+        raise SystemExit("give --path or --load, not both")
     cfg = load_config(args.config)
     if args.path:
         lines, label = read_lines(args.path), Path(args.path).name
@@ -91,7 +97,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument("--path")
     sub.add_argument("--load", action="store_true", help="the large synthetic sample")
     sub.add_argument("--load-flushes", type=int, default=0, help="flush controls per aircraft in that sample")
-    sub.add_argument("--rate", type=float, default=0, help="records per second (0: as fast as possible)")
+    sub.add_argument("--rate", type=float, default=0, help="messages per second (0: as fast as possible)")
 
     for name, function, help in (("sink", cmd_sink, "write the state of a run to Parquet"),
                                  ("verify", cmd_verify, "check the accounts of a run")):

@@ -1,6 +1,9 @@
 """Heartbeats on the consumer side, and their passage through the pipeline."""
 import json
 
+import pytest
+
+from airque_stream import StateConsumer
 from airque_stream.accounting import Ledger
 from airque_stream.client import StatusWatch
 from airque_stream.rules.pipeline import apply, partition_key, run_local
@@ -52,6 +55,12 @@ def test_a_new_run_is_reported():
     for event in (beat(), beat(), beat(run_id="r2")):
         status.message(event)
     assert [e.run_id for e in seen] == ["r1", "r2"]
+
+
+def test_on_status_needs_an_airport():
+    pytest.importorskip("confluent_kafka")
+    with pytest.raises(ValueError, match="airport"):
+        StateConsumer("localhost:1", on_status=print)
 
 
 def test_status_messages_are_passed_on_and_not_counted():

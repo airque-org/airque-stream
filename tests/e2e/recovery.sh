@@ -52,6 +52,7 @@ for threshold in (8000, 20000):
 kills=()
 while read -r seen; do
   taskmanager=$(dc ps -q taskmanager)
+  [ "$mode" != live ] || echo "checkpoints tmpfs in use: $(dc exec -T jobmanager du -sh /checkpoints </dev/null | cut -f1)"
   docker kill "$taskmanager" >/dev/null
   docker start "$taskmanager" >/dev/null
   kills+=("$seen")
