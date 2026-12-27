@@ -133,3 +133,16 @@ def test_an_error_of_its_own_fails_and_quotes_nothing(monkeypatch, broken):
     printed = []
     assert live_verify.live_verify(CFG, out=printed.append) == 1
     assert printed[-1].startswith("FAIL: live-verify error") and "00aa11" not in "".join(printed)
+
+
+def test_every_progress_line_adds_up():
+    messages = a_run()
+    for order in (messages, [m for m in messages if m[0] != "raw"] + [m for m in messages if m[0] == "raw"]):
+        verifier, waited, early = LiveVerifier(CFG, KEY), 0, 0
+        for message in order:
+            verifier.feed(*message)
+            total, parts = verifier.lines()[0].split(" : ")[1].split(" = ")
+            *plus, minus = [int(n) for n in parts.replace("- ", "+ ").split(" + ")]
+            assert int(total) == sum(plus) - minus
+            waited, early = max(waited, plus[-1]), max(early, minus)
+        assert waited if order is messages else early

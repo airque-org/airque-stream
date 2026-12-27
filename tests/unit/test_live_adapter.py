@@ -181,3 +181,10 @@ def test_a_body_above_the_limit_is_a_failure():
         serve(200, MAX_BODY + 1)
     result, _ = poll(BodyTooLarge())
     assert (result.records, result.status, result.detail) == ([], None, "BodyTooLarge")
+
+
+def test_an_empty_key_is_the_same_as_none(monkeypatch):
+    # The compose file passes "" into the container when the host has no key.
+    monkeypatch.setenv("ADSBLOL_API_KEY", "")
+    _, lol = poll([], cfg=LOL)
+    assert set(lol.calls[0][2]) == {"User-Agent"}

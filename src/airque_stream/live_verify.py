@@ -157,8 +157,10 @@ class LiveVerifier:
         r = self.ledger.report()
         late = r["dlq_reasons"].get("late", 0)
         ages = f"median {median(self.age_ms):g}, max {max(self.age_ms):g}" if self.age_ms else "none"
-        return [f"raw = state + dlq + audit + in flight : {r['raw']} = {r['state']} + {r['dlq']} + {r['audit']}"
-                f" + {r['in_flight']}",
+        early = r["unexpected"] - r["mismatched"]
+        return [f"raw = state + dlq + audit + in flight + waiting for a later point - output read before its "
+                f"input : {r['raw']} = {r['state']} + {r['dlq']} + {r['audit']} + {r['in_flight']} + "
+                f"{r['buffered']} - {early}",
                 f"dead letters {dict(Counter(r['dlq_reasons']))}, dropped {dict(Counter(r['audit_reasons']))}",
                 f"late: {late} ({late / (r['raw'] or 1):.2%}), control messages: {r['controls']}, "
                 f"source outages: {self.stales}",

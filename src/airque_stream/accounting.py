@@ -144,4 +144,6 @@ class Ledger:
                 "mismatched": self._mismatched,
                 # A wrong output is both: the right one is missing and this one was not expected.
                 "missing": self._mismatched + (waiting if self.remember_s is None else 0),
-                "unexpected": self._mismatched + len(self._early), "in_flight": waiting}
+                "unexpected": self._mismatched + len(self._early), "in_flight": waiting,
+                # Read, but held back until a later point, a control message or the end.
+                "buffered": sum(len(track.buffer) for track in self._tracks.values())}

@@ -143,7 +143,10 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.app
     image: airque-stream-app:0.1.0
-    environment: *airque-env
+    user: "${AIRQUE_UID:-10001}:${AIRQUE_GID:-10001}"   # see deploy/out_dir.sh
+    environment:
+      <<: *airque-env
+      ADSBLOL_API_KEY: ${ADSBLOL_API_KEY:-}   # empty means none; only `live` uses it
     working_dir: /app
     tmpfs: [/tmp:size=64m]
     volumes:

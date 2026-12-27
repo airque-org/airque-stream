@@ -124,3 +124,13 @@ def test_pseudonym_changes_each_local_day_and_with_the_key():
 def test_demo_key_refuses_real_data():
     result = run_local(CFG, [record(source="adsb.lol")])
     assert not result.states and result.dropped == {"demo_key_real_data": 1}
+
+
+def test_a_ground_point_needs_no_altitude():
+    state, = run_local(CFG, [record(point__alt_baro_ft=None, point__geom_alt_ft=None)]).states
+    assert (state.surface, state.height_source_m, state.height_source_reference) == ("ground", None, "unknown")
+
+
+@pytest.mark.parametrize("callsign", ["@@@@@@@@", "00000000"])
+def test_placeholder_callsigns_are_no_airline_callsign(callsign):
+    assert only_reason(record(meta__callsigns=[callsign]))[0] == "no_airline_callsign"

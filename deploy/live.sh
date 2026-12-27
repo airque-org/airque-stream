@@ -6,6 +6,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export AIRQUE_LIVE_CONFIG_FILE=${AIRQUE_LIVE_CONFIG_FILE:-eddf-live-adsbfi.yaml}
 project=${AIRQUE_LIVE_PROJECT:-airque-live}
+[ "${1:-}" = down ] || . deploy/out_dir.sh "${AIRQUE_LIVE_OUT_DIR:-out-live}"
 compose=(docker compose -p "$project" -f deploy/docker-compose.live.yml --profile tools)
 dc() { "${compose[@]}" "$@"; }
 need_key() {

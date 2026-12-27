@@ -123,3 +123,8 @@ class AuditV1(_Model):
 def state_json_schema() -> dict:
     return {"$schema": "https://json-schema.org/draft/2020-12/schema",
             **StateV1.model_json_schema(mode="serialization")}
+
+
+def source_status_json_schema() -> dict:
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema",
+            **SourceStatusV1.model_json_schema(mode="serialization")}

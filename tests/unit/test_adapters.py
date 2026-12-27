@@ -4,7 +4,9 @@ import json
 import tarfile
 from pathlib import Path
 
-from airque_stream import load_config, run_local
+import pytest
+
+from airque_stream import cli, load_config, run_local
 from airque_stream.adapters import adsblol, synthetic
 from airque_stream.adapters.replay import read_lines, stamp
 
@@ -51,17 +53,32 @@ def test_slice_reads_split_tar_and_attaches_whole_trace_facts(tmp_path):
         info = tarfile.TarInfo("./traces/09/trace_full_00aa09.json")
         info.size = len(data)
         tar.addfile(info, io.BytesIO(data))
+        broken = tarfile.TarInfo("./traces/0a/trace_full_00aa0a.json")
+        broken.size = 9
+        tar.addfile(broken, io.BytesIO(b'{"trace":'))
     blob = buffer.getvalue()
     (tmp_path / "day.tar.aa").write_bytes(blob[:700])
     (tmp_path / "day.tar.ab").write_bytes(blob[700:])
     airport = load_config(CONFIGS / "eddf.yaml").airport
     out = tmp_path / "slice.jsonl.gz"
     counts = adsblol.cut(str(tmp_path / "day.tar.*"), airport, 1_763_208_000_000, 60, out, workers=2)
-    assert counts == {"traces": 1, "aircraft": 1, "records": 2}
+    assert counts == {"traces": 2, "aircraft": 1, "records": 2, "bad_traces": 1}
     ground, air = [json.loads(line) for line in read_lines(out)]
     assert ground["meta"]["callsigns"] == ["TST900"] and ground["meta"]["category"] == "A3"
     assert ground["point"]["ground"] and ground["event_id"] == "e00000001"
     assert air["point"]["alt_baro_ft"] == 1000 and air["point"]["geom_alt_ft"] == 1200
+
+
+def test_slice_fails_when_no_trace_can_be_read(tmp_path):
+    with tarfile.open(tmp_path / "day.tar.aa", "w") as tar:
+        for name in ("00aa0a", "00aa0b"):
+            info = tarfile.TarInfo(f"./traces/0a/trace_full_{name}.json")
+            info.size = 9
+            tar.addfile(info, io.BytesIO(b'{"trace":'))
+    with pytest.raises(SystemExit, match="none of the 2 traces"):
+        cli.main(["slice", "--config", str(CONFIGS / "eddf.yaml"), "--input", str(tmp_path / "day.tar.*"),
+                  "--airport", "EDDF", "--start", "2025-11-15T12:00Z", "--minutes", "60",
+                  "--out", str(tmp_path / "slice.jsonl.gz"), "--workers", "2"])
 
 
 def test_run_local_stamps_lines_that_have_no_run_id():

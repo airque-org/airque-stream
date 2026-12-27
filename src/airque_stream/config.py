@@ -37,6 +37,7 @@ class Airport(_Model):
 
 class Source(_Model):
     kind: Literal["replay", "synthetic", "live-adsbfi", "live-adsblol"]
+    path: str | None = None     # the file stream_local reads for kind: replay
     speed: float = Field(default=0, ge=0)
     stale_after_ms: int = Field(default=30_000, gt=0)
     poll_interval_s: float | None = Field(default=None, gt=0)   # live only; default depends on the source
@@ -105,7 +106,10 @@ class Config(_Model):
             raise ValueError("privacy.mode 'internal' is not implemented yet (Phase 2)")
         if self.bridge.enabled:
             raise ValueError("bridge is not implemented yet (Phase 2)")
-        ZoneInfo(self.airport.timezone)
+        try:
+            ZoneInfo(self.airport.timezone)
+        except (KeyError, ValueError, OSError):   # an unknown name is a KeyError
+            raise ValueError(f"unknown airport.timezone: {self.airport.timezone!r}") from None
         return self
 
     def topic(self, name: str) -> str:
@@ -134,5 +138,5 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
         raise ConfigError("configuration must be a YAML mapping")
     bootstrap = os.environ.get("AIRQUE_KAFKA_BOOTSTRAP")
     if bootstrap:
-        data["kafka"] = {**data.get("kafka", {}), "bootstrap": bootstrap}
+        data["kafka"] = {**(data.get("kafka") or {}), "bootstrap": bootstrap}
     return Config.model_validate(data)
