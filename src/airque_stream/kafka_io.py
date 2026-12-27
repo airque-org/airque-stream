@@ -90,8 +90,8 @@ def topic_settings(bootstrap: str, topics: list[str]) -> dict[str, dict[str, str
     """The configuration each topic really has."""
     from confluent_kafka.admin import AdminClient, ConfigResource
 
-    futures = AdminClient(_common(bootstrap)).describe_configs(
-        [ConfigResource(ConfigResource.Type.TOPIC, topic) for topic in topics])
+    client = AdminClient(_common(bootstrap))   # must outlive the futures
+    futures = client.describe_configs([ConfigResource(ConfigResource.Type.TOPIC, topic) for topic in topics])
     return {resource.name: {name: entry.value for name, entry in future.result(timeout=30).items()}
             for resource, future in futures.items()}
 

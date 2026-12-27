@@ -63,7 +63,7 @@ tool airque-stream verify --timeout 300 | tee "$out/killed.txt"
 job=$(dc exec -T jobmanager flink list -m jobmanager:8081 2>/dev/null | awk '/airque-stream-etl/ {print $4}')
 restored=$(dc exec -T jobmanager curl -s "localhost:8081/jobs/$job/checkpoints" |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["counts"]["restored"])')
-echo "kafka data on $([ "$mode" = live ] && echo tmpfs || echo volume): $(dc exec -T kafka du -sh /var/lib/kafka/data | cut -f1)"
+[ "$mode" = live ] && echo "kafka tmpfs in use: $(dc exec -T kafka du -sh /var/lib/kafka/data | cut -f1)"
 fail=0
 echo "checkpoints restored: $restored; state records in the control run: $base; at the kills: ${kills[*]}"
 [ "$restored" -ge 2 ] || { echo "FAIL: fewer than 2 restores"; fail=1; }
