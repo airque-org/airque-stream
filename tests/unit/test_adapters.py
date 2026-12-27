@@ -4,7 +4,9 @@ import json
 import tarfile
 from pathlib import Path
 
-from airque_stream import load_config, run_local
+import pytest
+
+from airque_stream import cli, load_config, run_local
 from airque_stream.adapters import adsblol, synthetic
 from airque_stream.adapters.replay import read_lines, stamp
 
@@ -65,6 +67,18 @@ def test_slice_reads_split_tar_and_attaches_whole_trace_facts(tmp_path):
     assert ground["meta"]["callsigns"] == ["TST900"] and ground["meta"]["category"] == "A3"
     assert ground["point"]["ground"] and ground["event_id"] == "e00000001"
     assert air["point"]["alt_baro_ft"] == 1000 and air["point"]["geom_alt_ft"] == 1200
+
+
+def test_slice_fails_when_no_trace_can_be_read(tmp_path):
+    with tarfile.open(tmp_path / "day.tar.aa", "w") as tar:
+        for name in ("00aa0a", "00aa0b"):
+            info = tarfile.TarInfo(f"./traces/0a/trace_full_{name}.json")
+            info.size = 9
+            tar.addfile(info, io.BytesIO(b'{"trace":'))
+    with pytest.raises(SystemExit, match="none of the 2 traces"):
+        cli.main(["slice", "--config", str(CONFIGS / "eddf.yaml"), "--input", str(tmp_path / "day.tar.*"),
+                  "--airport", "EDDF", "--start", "2025-11-15T12:00Z", "--minutes", "60",
+                  "--out", str(tmp_path / "slice.jsonl.gz"), "--workers", "2"])
 
 
 def test_run_local_stamps_lines_that_have_no_run_id():

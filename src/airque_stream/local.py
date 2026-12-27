@@ -19,6 +19,7 @@ def stream_local(cfg: Config, *, on_status=None, on_drop=None, max_seconds: floa
     """Yield states as they become final. Dropped records go to on_drop, heartbeats to on_status.
 
     It only works while the caller takes states, so it cannot report `stale` while nobody does.
+    A configuration error is raised by this call, before the first state is asked for.
     """
     key = cfg.pseudonym_key()   # fails here, before any request
     live = cfg.source.kind.startswith("live-")
@@ -26,13 +27,18 @@ def stream_local(cfg: Config, *, on_status=None, on_drop=None, max_seconds: floa
         raise ConfigError("the public demo key must not be used on real data")
     if cfg.source.kind == "replay" and not cfg.source.path:
         raise ConfigError("source.path is required to read a replay file")
+    adapter = LiveAdapter(cfg, transport, clock) if live else None
+    return _stream(cfg, key, adapter, on_status, on_drop, max_seconds, clock, sleep)
+
+
+def _stream(cfg, key, adapter, on_status, on_drop, max_seconds, clock, sleep) -> Iterator[StateV1]:
     began = clock()
 
     def over() -> bool:
         return max_seconds is not None and clock() - began >= max_seconds
 
-    if live:
-        session = LiveSession(cfg, LiveAdapter(cfg, transport, clock), clock, sleep)
+    if adapter:
+        session = LiveSession(cfg, adapter, clock, sleep)
         source = (line for _, line in session.messages(over))   # ends every aircraft when over
     else:
         lines = synthetic.records() if cfg.source.kind == "synthetic" else read_lines(cfg.source.path)
@@ -41,7 +47,7 @@ def stream_local(cfg: Config, *, on_status=None, on_drop=None, max_seconds: floa
 
     def items():
         for line in source:
-            if not live and over():
+            if not adapter and over():
                 return
             yield line, None
 

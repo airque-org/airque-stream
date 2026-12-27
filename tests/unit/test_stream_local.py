@@ -82,12 +82,12 @@ def test_synthetic_and_replay_match_run_local(tmp_path):
 
 def test_refuses_to_start_without_a_path_or_a_key(monkeypatch):
     with pytest.raises(ConfigError, match="source.path"):
-        next(stream_local(SYNTHETIC.model_copy(update={"source": Source(kind="replay")})))
+        stream_local(SYNTHETIC.model_copy(update={"source": Source(kind="replay")}))
     clock = Clock()
     source = feed(clock)
     monkeypatch.delenv("AIRQUE_PSEUDONYM_KEY")
     with pytest.raises(ConfigError, match="AIRQUE_PSEUDONYM_KEY"):
-        next(stream_local(LIVE, transport=source, clock=clock, sleep=clock.sleep))
+        stream_local(LIVE, transport=source, clock=clock, sleep=clock.sleep)
     assert source.calls == []
 
 

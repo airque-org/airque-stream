@@ -27,6 +27,8 @@ def cmd_slice(args):
     began = time.time()
     counts = adsblol.cut(args.input, cfg.airport, _start_ms(args.start), args.minutes, args.out, args.workers)
     print(json.dumps({**counts, "seconds": round(time.time() - began, 1), "out": Path(args.out).name}))
+    if counts["traces"] and counts["bad_traces"] == counts["traces"]:
+        raise SystemExit(f"error: none of the {counts['traces']} traces could be read")
     if counts["bad_traces"]:
         print(f"warning: {counts['bad_traces']} traces could not be read and are missing from the slice",
               file=sys.stderr)

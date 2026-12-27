@@ -199,7 +199,7 @@ Real slices say `observed`.
   if you are root, hands the output directory to it. Files left in `out/` by an older version belong
   to root: change their owner once. Docker Desktop on Windows needs neither.
 - CI runs unit and contract tests, runs ruff, byte-compiles the sources, scans for paths and checks the compose
-  files and shell scripts. The full Docker run is a manual workflow (`e2e.yml`); its duration on GitHub is not measured yet.
+  files and shell scripts. The full Docker run is a manual workflow (`e2e.yml`); six manual runs on GitHub took about 4 to 6 minutes each.
 - Filtering and pseudonyms lower the privacy risk; they are not a statement of legal compliance.
 
 ## Recovery and the live environment
