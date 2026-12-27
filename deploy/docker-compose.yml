@@ -80,8 +80,12 @@ services:
       - -ec
       - |
         until jobs=$$(flink list -m jobmanager:8081 2>/dev/null); do sleep 2; done
-        if echo "$$jobs" | grep -q 'airque-stream-etl (RUNNING)'; then
-          echo "job already running"
+        if job=$$(echo "$$jobs" | grep 'airque-stream-etl ('); then
+          # Any state counts: submitting next to a restarting job would give two of them.
+          case "$$job" in
+            *"(RUNNING)"*) echo "job already running" ;;
+            *) echo "job exists but is not running, not submitting: $$job"; exit 1 ;;
+          esac
         else
           flink run -d -m jobmanager:8081 -py /opt/airque/run_job.py
         fi

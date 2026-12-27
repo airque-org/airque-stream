@@ -46,4 +46,5 @@ def test_an_unexpected_error_becomes_a_dead_letter(monkeypatch):
     monkeypatch.setattr(pipeline.privacy, "exclusion_reason", lambda record: 1 / 0)
     out = pipeline.screen(CFG, line(), raw_ref="raw-0-7")
     assert isinstance(out, DlqV1) and (out.reason, out.raw_ref) == ("internal_error", "raw-0-7")
+    assert (out.run_id, out.event_id) == ("r1", "s00000001")
     assert out.model_dump_json()

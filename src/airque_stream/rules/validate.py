@@ -25,6 +25,15 @@ def _text(value) -> str | None:
     return value
 
 
+def identity(line: str | None) -> tuple[str | None, str | None]:
+    """(run_id, event_id) as far as they can be read. Never raises."""
+    try:
+        data = json.loads(line)
+        return _text(data.get("run_id")), _text(data.get("event_id"))
+    except (ValueError, TypeError, AttributeError, RecursionError):
+        return None, None
+
+
 def validate(line: str | None, raw_ref: str | None = None) -> RawV1 | DlqV1:
     """Never raises on bad input. `line` is None for an empty Kafka message."""
     raw = "" if line is None else line.encode("utf-8", "replace").decode()

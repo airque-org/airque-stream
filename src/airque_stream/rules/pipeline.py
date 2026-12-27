@@ -13,7 +13,7 @@ from ..config import DEMO_KEY, Config
 from ..schemas import AuditV1, DlqV1, RawV1, StateV1
 from . import dedupe, geofence, privacy
 from .normalize import normalize
-from .validate import validate
+from .validate import identity, validate
 
 
 # Either of these in a run means a program or setup error; verify fails on them.
@@ -35,7 +35,8 @@ def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
             return AuditV1(run_id=record.run_id, event_id=record.event_id, reason=reason)
         return record
     except Exception:   # one bad record must not stop the job
-        return DlqV1(run_id=None, event_id=None, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
+        run_id, event_id = identity(line)
+        return DlqV1(run_id=run_id, event_id=event_id, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
 def finish(cfg: Config, key: bytes, seen, record: RawV1) -> StateV1 | AuditV1:

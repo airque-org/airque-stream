@@ -18,30 +18,45 @@ def new_run_id() -> str:
 
 
 def replay(cfg: Config, lines, label: str) -> dict:
-    """Send one input to the raw topic and write the run manifest."""
+    """Send one input to the raw topic and keep the run manifest: sending, then sent or failed."""
     from . import kafka_io
 
     demo = cfg.pseudonym_key() == DEMO_KEY
+    lines = list(lines)
+    # Check everything before the first message leaves: a mixed file must not be half sent.
+    if demo and any(r is not None and r.get("source") != "synthetic" for _, _, r in stamp(lines, "check")):
+        raise ConfigError("the public demo key must not be used on real data")
     run_id, broker = new_run_id(), cfg.kafka.bootstrap
     start = {name: kafka_io.end_offsets(broker, cfg.topic(name)) for name in TOPICS}
 
     def messages():
         previous = None
         for key, line, record in stamp(lines, run_id):
-            if record is not None:
-                if demo and record.get("source") != "synthetic":
-                    raise ConfigError("the public demo key must not be used on real data")
-                t_ms = record.get("t_ms")
-                if cfg.source.speed and isinstance(t_ms, int):
-                    if previous is not None and t_ms > previous:
-                        time.sleep((t_ms - previous) / 1000 / cfg.source.speed)
-                    previous = max(previous or t_ms, t_ms)
+            t_ms = record.get("t_ms") if record else None
+            if cfg.source.speed and isinstance(t_ms, int):
+                if previous is not None and t_ms > previous:
+                    time.sleep((t_ms - previous) / 1000 / cfg.source.speed)
+                previous = max(previous or t_ms, t_ms)
             yield key, line
 
-    began = time.time()
-    sent = kafka_io.produce(broker, cfg.topic("raw"), messages())
-    manifest = {"run_id": run_id, "input": label, "sent": sent, "started": began, "start": start}
-    write(cfg, manifest)
+    manifest = {"run_id": run_id, "input": label, "status": "sending", "started": time.time(), "start": start}
+    write(cfg, manifest, latest=True)
+    try:
+        sent = kafka_io.produce(broker, cfg.topic("raw"), messages())
+    except BaseException:   # also Ctrl-C: the messages already sent must stay attributed
+        write(cfg, {**manifest, "status": "failed"}, latest=True)
+        raise
+    # Where this run stops: checking it later must not read the records of later runs.
+    manifest.update(status="sent", sent=sent, controls=0,
+                    end={"raw": kafka_io.end_offsets(broker, cfg.topic("raw"))})
+    write(cfg, manifest, latest=True)
+    return manifest
+
+
+def require_sent(manifest: dict) -> dict:
+    if manifest.get("status") != "sent":
+        raise RuntimeError(f"run {manifest['run_id']} is {manifest.get('status', 'of an older version')}, "
+                           "not 'sent': replay it again")
     return manifest
 
 
@@ -49,15 +64,18 @@ def _directory(cfg: Config) -> Path:
     return Path(cfg.storage.path) / "runs"
 
 
-def write(cfg: Config, manifest: dict) -> None:
+def write(cfg: Config, manifest: dict, latest: bool = False) -> None:
+    """Only replay passes latest=True: checking an old run must not move last.json."""
     directory = _directory(cfg)
     directory.mkdir(parents=True, exist_ok=True)
     text = json.dumps(manifest, indent=1)
     (directory / f"{manifest['run_id']}.json").write_text(text, encoding="utf-8")
-    (directory / "last.json").write_text(text, encoding="utf-8")
+    if latest:
+        (directory / "last.json").write_text(text, encoding="utf-8")
 
 
 def read(cfg: Config, run_id: str | None = None) -> dict:
     data = json.loads((_directory(cfg) / f"{run_id or 'last'}.json").read_text(encoding="utf-8"))
-    data["start"] = {name: {int(p): o for p, o in offsets.items()} for name, offsets in data["start"].items()}
+    for field in ("start", "end"):
+        data[field] = {name: {int(p): o for p, o in offsets.items()} for name, offsets in data.get(field, {}).items()}
     return data

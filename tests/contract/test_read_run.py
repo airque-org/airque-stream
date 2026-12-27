@@ -76,7 +76,7 @@ def test_internal_error_fails_the_run(monkeypatch):
 
 
 def test_sink_refuses_an_incomplete_run(monkeypatch):
-    monkeypatch.setattr("airque_stream.runs.read", lambda *_: {"run_id": "r1", "sent": 2})
+    monkeypatch.setattr("airque_stream.runs.read", lambda *_: {"run_id": "r1", "sent": 2, "status": "sent"})
     monkeypatch.setattr("airque_stream.verify.read_run", lambda *_: {"state": [], "short": 1})
     monkeypatch.setattr("airque_stream.sink.write_parquet", lambda *_: pytest.fail("wrote Parquet"))
     with pytest.raises(TimeoutError, match="1 / 2"):
@@ -94,3 +94,13 @@ def test_parquet_is_not_written(tmp_path, broken):
     with pytest.raises(ValueError):
         write_parquet(states, tmp_path / "s.parquet")
     assert not list(tmp_path.iterdir())
+
+
+def test_later_records_and_malformed_raw_refs_are_not_counted():
+    def dead(raw_ref):
+        return ("dlq", None, json.dumps({"run_id": None, "event_id": None, "raw_ref": raw_ref}))
+
+    manifest = {"run_id": "r1", "sent": 1, "started": 0.0, "start": {"raw": {0: 10}}, "end": {"raw": {0: 12}}}
+    refs = ["raw-0-12", "raw-1-3", "raw", "raw-x-1", "raw-0-1-2", 7, "raw-0-11"]
+    got = collect(iter([dead(r) for r in refs]), NAMES, manifest, timeout=120, clock=lambda: 0.0)
+    assert [r["raw_ref"] for r in got["dlq"]] == ["raw-0-11"]
