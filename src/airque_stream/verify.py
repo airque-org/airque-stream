@@ -28,31 +28,43 @@ def _belongs(record: dict, name: str, run_id: str, raw_start: dict) -> bool:
     return int(offset) >= raw_start.get(int(partition), 0)
 
 
-def read_run(cfg: Config, manifest: dict, timeout: float = 120) -> dict[str, list]:
-    """Follow the outputs until every record sent has one (the job never ends by itself)."""
-    from . import kafka_io
+def collect(stream, names: dict[str, str], manifest: dict, timeout: float, clock=time.time) -> dict:
+    """Gather this run's outputs until every record sent has one, or the time is up.
 
-    broker, run_id, start = cfg.kafka.bootstrap, manifest["run_id"], manifest["start"]
-    names = {cfg.topic(name): name for name in OUTPUTS}
+    `stream` yields (topic, key, value), and None when nothing is waiting. After a timeout the
+    result carries "short": the number of records that did get an output.
+    """
+    run_id, raw_start = manifest["run_id"], manifest["start"]["raw"]
     data = {name: [] for name in (*OUTPUTS, "state_keys")}
-    seen, complete_at, deadline = set(), None, time.time() + timeout
-    stream = kafka_io.follow(broker, {topic: start[name] for topic, name in names.items()})
+    seen, complete_at, deadline = set(), None, clock() + timeout
     for message in stream:
         if message:
             topic, key, value = message
             name, record = names[topic], json.loads(value)
-            if _belongs(record, name, run_id, start["raw"]):
+            if _belongs(record, name, run_id, raw_start):
                 data[name].append(record)
                 seen.add(output_id(record))
                 if name == "state":
                     data["state_keys"].append(key)
         if complete_at is None and len(seen) >= manifest["sent"]:
-            complete_at = time.time()
+            complete_at = clock()
             manifest.setdefault("seconds", round(complete_at - manifest["started"], 1))
-        if complete_at and time.time() - complete_at >= 2:   # anything extra must show up in the accounts
+        if complete_at is not None and clock() - complete_at >= 2:   # anything extra must show up in the accounts
             break
-        if complete_at is None and time.time() > deadline:
-            raise TimeoutError(f"only {len(seen)} of {manifest['sent']} records arrived after {timeout:.0f} s")
+        if complete_at is None and clock() > deadline:
+            data["short"] = len(seen)
+            break
+    return data
+
+
+def read_run(cfg: Config, manifest: dict, timeout: float = 120) -> dict[str, list]:
+    """Follow the outputs (the job never ends by itself), then read this run's raw records."""
+    from . import kafka_io
+
+    broker, start = cfg.kafka.bootstrap, manifest["start"]
+    names = {cfg.topic(name): name for name in OUTPUTS}
+    stream = kafka_io.follow(broker, {topic: start[name] for topic, name in names.items()})
+    data = collect(stream, names, manifest, timeout)
     stream.close()
     topic = cfg.topic("raw")
     data["raw"] = [(value, f"raw-{p}-{o}") for p, o, _, value in
@@ -76,6 +88,8 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
     reasons = {**report["dlq_reasons"], **report["audit_reasons"]}
     states = dedupe_output(data["state"])[0]
     failures = []
+    if "short" in data:
+        failures.append(f"timed out: only {data['short']} / {sent} records have an output")
     if report["raw"] != sent:
         failures.append(f"raw topic holds {report['raw']} records, {sent} were sent")
     if report["raw"] != report["state"] + report["dlq"] + report["audit"]:
@@ -148,7 +162,7 @@ def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict
     report["matches_earlier_run"] = compare_runs(current, report["digest"], earlier)
     if report["matches_earlier_run"] is False:
         report["failures"].append("result differs from an earlier run of the same input")
-    report["seconds"] = manifest["seconds"]
+    report["seconds"] = manifest.get("seconds")   # None: never complete
     if not report["failures"]:
         manifest.update(digest=report["digest"], context=current)
     runs.write(cfg, manifest)

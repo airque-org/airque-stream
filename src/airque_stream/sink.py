@@ -24,7 +24,10 @@ LICENCES = {"adsb.lol": ("ODbL-1.0", "adsb.lol contributors, https://opendatacom
 
 def provenance(states: list[dict]) -> dict[str, str]:
     sources = sorted({s["source"] for s in states})
-    known = [LICENCES.get(source, ("unknown", source)) for source in sources]
+    unknown = [source for source in sources if source not in LICENCES]
+    if unknown:   # data must not leave without a known licence
+        raise ValueError(f"no licence is recorded for source: {', '.join(unknown)}")
+    known = [LICENCES[source] for source in sources]
     return {"airque.source": ", ".join(sources), "airque.license": ", ".join(k[0] for k in known),
             "airque.attribution": "; ".join(k[1] for k in known)}
 
@@ -38,7 +41,10 @@ def write_parquet(states: list[dict], path: Path) -> int:
              "lat_deg": number, "height_source_m": number, "height_normal_m": number,
              "heading_deg_true": number, "ground_speed_mps": number, "vertical_rate_mps": number,
              "quality_flags": pa.list_(text)}
-    ordered = sorted(dedupe_output(states)[0], key=lambda s: (s["t_ms"], s["aircraft_id"]))
+    kept, _, conflicts = dedupe_output(states)
+    if conflicts:
+        raise ValueError(f"{conflicts} repeated states differ in content: not writing {path.name}")
+    ordered = sorted(kept, key=lambda s: (s["t_ms"], s["aircraft_id"]))
     schema = pa.schema([(name, types.get(name, text)) for name in StateV1.model_fields],
                        metadata=provenance(ordered))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -54,7 +60,10 @@ def sink(cfg: Config, run_id: str | None = None, timeout: float = 120) -> tuple[
     if not cfg.storage.parquet:
         return None
     manifest = runs.read(cfg, run_id)
-    states = read_run(cfg, manifest, timeout)["state"]
+    data = read_run(cfg, manifest, timeout)
+    if "short" in data:
+        raise TimeoutError(f"only {data['short']} / {manifest['sent']} records have an output: not writing Parquet")
+    states = data["state"]
     path = parquet_path(cfg, manifest["run_id"])
     rows = write_parquet(states, path)
     runs.write(cfg, manifest)
