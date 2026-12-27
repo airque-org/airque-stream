@@ -89,3 +89,12 @@ def test_a_failure_after_sending_is_recorded_too(broker):
 def test_a_run_still_sending_is_refused():
     with pytest.raises(RuntimeError, match="sending"):
         runs.require_sent({"run_id": "r1", "status": "sending"})
+
+
+def test_manifests_are_replaced_not_rewritten(broker, monkeypatch):
+    cfg, _, _ = broker
+    manifest = runs.replay(cfg, synthetic.records(), "a")
+    monkeypatch.setattr("os.replace", lambda *_: (_ for _ in ()).throw(OSError("full disk")))
+    with pytest.raises(OSError):
+        runs.write(cfg, {**manifest, "status": "failed"}, latest=True)
+    assert runs.read(cfg)["status"] == "sent"

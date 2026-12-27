@@ -10,7 +10,7 @@ from airque_stream.adapters import synthetic
 from airque_stream.adapters.replay import stamp
 from airque_stream.config import DEMO_KEY
 from airque_stream.rules import track
-from airque_stream.rules.pipeline import apply
+from airque_stream.rules.pipeline import apply, partition_key
 from airque_stream.schemas import RawV1
 
 CFG = load_config(Path(__file__).resolve().parents[2] / "configs" / "eddf-synthetic.yaml")
@@ -148,3 +148,17 @@ def test_interleaving_two_aircraft_does_not_matter():
 
     mixed = [r for pair in zip(one, two) for r in pair]
     assert per_aircraft(mixed) == per_aircraft(one + two) == per_aircraft(two + one)
+
+
+@pytest.mark.parametrize("metres,expected", [(265.0, []), (265.001, ["position_jump"])])
+def test_a_step_of_exactly_the_allowance_is_not_a_jump(monkeypatch, metres, expected):
+    monkeypatch.setattr(track, "DISTANCE_MARGIN", 1)
+    monkeypatch.setattr(track, "great_circle_m", lambda *_: metres)   # allowed: 25 m + 120 m/s * 2 s
+    assert flags(run([point(0), point(2_000)])) == [[], expected]
+
+
+def test_partition_keys_spread_records_that_hold_no_state():
+    record = point(0)
+    assert partition_key(record, "00aa01", "raw-0-1") == "r1|00aa01"
+    record, _ = apply(CFG, DEMO_KEY, {}, "not json")
+    assert partition_key(record, None, "raw-0-1") == "raw-0-1" and partition_key(record, "00aa02", "raw-0-2") == "00aa02"

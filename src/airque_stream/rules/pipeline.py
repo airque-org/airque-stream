@@ -41,6 +41,16 @@ def screen(cfg: Config, line: str | None, raw_ref: str | None = None,
         return DlqV1(run_id=run_id, event_id=event_id, reason="internal_error", raw=ascii(line), raw_ref=raw_ref)
 
 
+def partition_key(record, kafka_key: str | None, raw_ref: str) -> str:
+    """The Flink key of a screen() result. Points and controls of one aircraft share its state.
+
+    Everything else holds no state, so any key gives the same result: spread it over the subtasks.
+    """
+    if isinstance(record, (RawV1, ControlV1)):
+        return "|".join(track.state_key(record))
+    return kafka_key or raw_ref
+
+
 def apply(cfg: Config, key: bytes, tracks: dict, line: str | None, raw_ref: str | None = None):
     """All rules for one input line. `tracks` maps track.state_key() to its TrackState.
 

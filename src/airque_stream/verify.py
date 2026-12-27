@@ -106,8 +106,8 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
         failures.append(f"{report['conflicts']} repeated outputs with different content")
     if report["raw_duplicates"]:
         failures.append(f"the input repeats an event_id {report['raw_duplicates']} times")
-    if any(reason in reasons for reason in FATAL_REASONS):
-        failures.append("the job reported a program or setup error: " + ", ".join(FATAL_REASONS))
+    if fatal := [reason for reason in FATAL_REASONS if reason in reasons]:
+        failures.append("the job reported a program or setup error: " + ", ".join(fatal))
     lines = [line for line, _ in data["raw"]]
     outages = replay_statuses(lines, cfg.airport.icao, cfg.source.stale_after_ms, data.get("run_id"))
     pieces = segments(states)

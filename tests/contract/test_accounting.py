@@ -71,3 +71,9 @@ def test_parquet_names_source_licence_and_attribution(tmp_path, source, licence)
     found = pq.read_schema(tmp_path / "s.parquet").metadata
     assert (found[b"airque.source"], found[b"airque.license"]) == (source.encode(), licence.encode())
     assert found[b"airque.attribution"]
+
+
+def test_only_the_fatal_reasons_that_occurred_are_named():
+    data = run_data()
+    data["dlq"][0]["reason"] = "internal_error"
+    assert "the job reported a program or setup error: internal_error" in check_data(data)["failures"]

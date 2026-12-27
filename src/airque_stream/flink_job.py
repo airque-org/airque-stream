@@ -11,7 +11,7 @@ from pyflink.table import StreamTableEnvironment
 
 from .config import DEMO_KEY, load_config
 from .rules import track
-from .rules.pipeline import screen
+from .rules.pipeline import partition_key, screen
 from .schemas import ControlV1, DlqV1, RawV1, StateV1
 
 JOB_NAME = "airque-stream-etl"
@@ -26,9 +26,9 @@ class Screen(MapFunction):
         self.demo = self.cfg.pseudonym_key() == DEMO_KEY
 
     def map(self, row):
-        out = screen(self.cfg, row[1], f"raw-{row[2]}-{row[3]}", demo_key=self.demo)
-        partition = "|".join(track.state_key(out)) if isinstance(out, (RawV1, ControlV1)) else ""
-        return partition, row[0], out, row[1] if isinstance(out, RawV1) else None
+        raw_ref = f"raw-{row[2]}-{row[3]}"
+        out = screen(self.cfg, row[1], raw_ref, demo_key=self.demo)
+        return partition_key(out, row[0], raw_ref), row[0], out, row[1] if isinstance(out, RawV1) else None
 
 
 class Track(KeyedProcessFunction):
