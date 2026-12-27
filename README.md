@@ -37,11 +37,12 @@ records were accounted for took 16–19 s with the job already running.
 - **Replay.** The same input gives the same output, so a problem can be reproduced.
 
 If you only want a few aircraft on a map, call an API directly. Kafka and Flink are not needed for
-one airport either: `run_local` applies the same rules in one Python process.
+one airport either: `stream_local` and `run_local` apply the same rules in one Python process.
 
 ## Quick start (Docker, synthetic sample)
 
 ```bash
+. deploy/out_dir.sh out   # Linux and macOS: the containers must be able to write out/
 docker compose -f deploy/docker-compose.yml --profile demo run --rm --build demo
 ```
 
@@ -63,12 +64,40 @@ airque-stream slice --config configs/eddf.yaml --input "<download dir>/*.tar.*" 
 
 export AIRQUE_CONFIG_FILE=eddf.yaml
 export AIRQUE_PSEUDONYM_KEY="$(openssl rand -hex 32)"
+. deploy/out_dir.sh out
 docker compose -f deploy/docker-compose.yml --profile demo run --rm --build demo \
   demo.sh /app/data/eddf.jsonl.gz
 ```
 
 `data/` and `out/` are ignored by git. The slice and the raw and dead letter topics carry real
-identities: keep them local.
+identities: keep them local. A trace that cannot be read is skipped; `slice` counts it in
+`bad_traces` and warns.
+
+## Without Docker or Kafka
+
+```bash
+pip install -e ".[live]"   # pydantic, PyYAML, tzdata, httpx
+```
+
+```python
+from airque_stream import load_config, stream_local
+
+cfg = load_config("configs/eddf-synthetic.yaml")   # invented records, no key needed
+for state in stream_local(cfg):                    # StateV1, as soon as it is final
+    print(state.aircraft_id, state.segment_id, state.lon_deg, state.lat_deg, state.t_ms)
+```
+
+The same loop reads a live source: load `configs/eddf-live-adsbfi.yaml`, set your own
+`AIRQUE_PSEUDONYM_KEY` (the source's terms below apply) and give `max_seconds`, or `break` when you
+have enough. For `kind: replay`, set `source.path` to the file; it is read as fast as it can be and
+`source.speed` is ignored.
+
+- `on_drop` receives every dead letter and audit record: input records = states + dropped.
+- `on_status` receives the heartbeats of a live source. It is a generator, so it only works while
+  you take states: a slow or stopped caller delays the requests and it cannot report `stale` then.
+- A state appears when a later point, or the end, pushes it out. At `max_seconds` everything still
+  held is yielded. After `break`, held points are lost and no further request is made.
+- It writes no files and needs neither Kafka nor its Python package.
 
 ## Using the library
 
@@ -95,8 +124,9 @@ with StateConsumer("localhost:29092", airport="EDDF") as stream:
         print(state.aircraft_id, state.lon_deg, state.lat_deg, state.t_ms)
 ```
 
-The stable names are `load_config`, `run_local`, `StateV1`, `exclusion_reason` and
-`StateConsumer`. `schemas/state.v1.schema.json` describes the output for non-Python consumers.
+The stable names are `load_config`, `run_local`, `stream_local`, `StateV1`, `exclusion_reason` and
+`StateConsumer`. For non-Python consumers, `schemas/state.v1.schema.json` describes the output and
+`schemas/source_status.v1.schema.json` the status topic.
 
 ## How it works
 
@@ -117,8 +147,9 @@ goes to the dead letter topic as `late`. Because only the aircraft's own order c
 and the Flink job give the same records, whatever the number of partitions.
 
 **Segments.** A new `segment_id` starts when the local day, or ground/air, changes, after a silence
-longer than `max_gap_ms`, or at a step longer than `max_step` allows. The first point of the segment
-says why in `quality_flags`: `segment_day`, `segment_surface`, `segment_gap`, `position_jump`.
+longer than `max_gap_ms`, or at a step longer than `max_step` allows. A `segment_id` is
+`<aircraft_id>-S<t_ms of its first point>`, for example `EDDF-20251115-A000000000001-S1763208000000`.
+The first point of the segment says why in `quality_flags`: `segment_day`, `segment_surface`, `segment_gap`, `position_jump`.
 Join two points with a line only if they share a `segment_id`.
 
 **Control messages.** Points stay buffered until a newer one pushes them out. A replay therefore ends
@@ -130,6 +161,18 @@ longer than `source.stale_after_ms` (30 s), over all aircraft together.
 
 A position flagged "stale" by readsb is kept and marked `after_signal_gap`: it is the first
 observation after a gap, and dropping it would remove much of the ground track.
+
+## Airport Operations Twin
+
+The output follows the track rules of that project's replay contract (ids, times, gaps, steps,
+heights; `tests/contract/test_aot_contract.py`). **It does not pass its validator yet:**
+
+1. It wants airborne segments labelled `approach` or `initial_climb`; `phase` here is `unknown`.
+2. Its schema 2 needs `height_normal_m`; heights are not converted here.
+3. There is no `movement_id`, no hourly chunking and no manifest.
+
+Also, the synthetic sample says `provenance: simulated` and the validator accepts only `observed`.
+Real slices say `observed`.
 
 ## Known limits
 
@@ -152,8 +195,10 @@ observation after a gap, and dropping it would remove much of the ground track.
 - The job is submitted only when none of that name exists. One that is restarting or failing makes
   `submit` exit with an error; wait for it, or cancel it, then run again.
 - After editing a config file, run `down` before the next run; a running job keeps the old values.
-- On Linux the files in `out/` are owned by root.
-- CI runs unit and contract tests, byte-compiles the sources, scans for paths and checks the compose
+- The app image runs as a normal user (10001). `deploy/out_dir.sh` makes compose run it as you, or,
+  if you are root, hands the output directory to it. Files left in `out/` by an older version belong
+  to root: change their owner once. Docker Desktop on Windows needs neither.
+- CI runs unit and contract tests, runs ruff, byte-compiles the sources, scans for paths and checks the compose
   files and shell scripts. The full Docker run is a manual workflow (`e2e.yml`); its duration on GitHub is not measured yet.
 - Filtering and pseudonyms lower the privacy risk; they are not a statement of legal compliance.
 
@@ -196,8 +241,8 @@ deploy/live.sh run 30            # without a number it runs until Ctrl-C
 deploy/live.sh down
 ```
 
-For adsb.lol, `export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsblol.yaml` before `up`. `live.sh` does not pass
-`ADSBLOL_API_KEY` into the container yet, so it always runs without a key.
+For adsb.lol, `export AIRQUE_LIVE_CONFIG_FILE=eddf-live-adsblol.yaml` before `up`. `live.sh` passes
+`ADSBLOL_API_KEY` to `live` if you have one; it is not needed.
 
 The data is gone within minutes, so `live-verify` reconciles while the run is going: every raw
 record must have exactly the output the same rules give, within 60 s. It ends with `PASS` only after
@@ -248,6 +293,7 @@ is lost: records not yet processed and the buffered points.
 ```bash
 pip install -e ".[dev,kafka,parquet]"
 pytest
-python scripts/export_schema.py   # after changing StateV1
+ruff check .
+python scripts/export_schema.py   # after changing StateV1 or SourceStatusV1
 python scripts/scan_paths.py      # no machine paths, bucket names or data files
 ```
