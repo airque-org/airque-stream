@@ -22,7 +22,7 @@ def a_run():
     """The messages of a short live run and of the job behind it, in the order they are read."""
     clock = Clock()
     answers = [[aircraft(), aircraft(hex="00aa12", flight="TST102", r="ZZ-TWO")]] * 3 + [[aircraft()]]
-    session = LiveSession(CFG, LiveAdapter(CFG, Feed(clock, *answers), clock, clock.sleep), clock, clock.sleep)
+    session = LiveSession(CFG, LiveAdapter(CFG, Feed(clock, *answers), clock), clock, clock.sleep)
     messages, tracks = [], {}
     for offset, (key, line) in enumerate(session.messages(lambda: clock() - NOW >= 30)):
         messages.append(("raw", 0, offset, key, line))
