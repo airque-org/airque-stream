@@ -60,7 +60,7 @@ services:
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - |
-        for topic in raw:3 state:3 dlq:1 audit:1; do
+        for topic in raw:3 state:3 dlq:1 audit:1 status:1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
             --topic adsb.$${topic%:*}.v1 --partitions $${topic#*:} --replication-factor 1
         done
