@@ -24,7 +24,7 @@ def test_identical_repeat_passes_and_is_counted():
     data = run_data()
     data["state"].append(dict(data["state"][0]))
     report = check_data(data)
-    assert report["failures"] == [] and (report["duplicates"], report["state"]) == (1, 120)
+    assert report["failures"] == [] and (report["duplicates"], report["state"]) == (1, 155)
 
 
 @pytest.mark.parametrize("topic", ["state", "dlq"])

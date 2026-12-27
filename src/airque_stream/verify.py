@@ -10,10 +10,12 @@ from collections import Counter
 from pathlib import Path
 
 from . import privacy_scan, runs
-from .accounting import Ledger, dedupe_output, output_id
+from .accounting import Ledger, dedupe_output, output_id, segments, step_violations
 from .adapters import synthetic
 from .config import Config
+from .rules.normalize import METHOD_ID
 from .rules.pipeline import FATAL_REASONS
+from .rules.source_status import replay_statuses
 
 OUTPUTS = ("state", "dlq", "audit")
 VOLATILE = ("received_ms",)
@@ -106,21 +108,32 @@ def check(cfg: Config, data: dict, sent: int, label: str, parquet_rows: list | N
         failures.append(f"the input repeats an event_id {report['raw_duplicates']} times")
     if any(reason in reasons for reason in FATAL_REASONS):
         failures.append("the job reported a program or setup error: " + ", ".join(FATAL_REASONS))
-    if label == "synthetic" and (report["state"] != synthetic.EXPECTED_STATES or reasons != synthetic.EXPECTED_REASONS):
-        failures.append("counts differ from the synthetic sample's known numbers")
     lines = [line for line, _ in data["raw"]]
+    outages = replay_statuses(lines, cfg.airport.icao, cfg.source.stale_after_ms, data.get("run_id"))
+    pieces = segments(states)
+    shape = {"aircraft": len({s["aircraft_id"] for s in states}), "segments": len(pieces),
+             "single_point_segments": sum(len(points) == 1 for points in pieces.values()),
+             "flags": dict(sorted(Counter(f for s in states for f in s["quality_flags"]
+                                          if f != "after_signal_gap").items())),
+             "stale": sum(event.status == "stale" for event in outages),
+             "step_violations": step_violations(cfg, states)}
+    if shape["step_violations"]:
+        failures.append(f"{shape['step_violations']} neighbouring points in one segment break the step rule")
+    if label == "synthetic" and (report["state"] != synthetic.EXPECTED_STATES or reasons != synthetic.EXPECTED_REASONS
+                                 or {k: shape[k] for k in synthetic.EXPECTED_SHAPE} != synthetic.EXPECTED_SHAPE):
+        failures.append("counts differ from the synthetic sample's known numbers")
     public = data["state"] + [data.get("state_keys", [])] + (parquet_rows or [])
     found = privacy_scan.leaks(lines, public)
     if any(found.values()):
         failures.append("real identity found in the public output")
     digest = hashlib.sha256("\n".join(sorted(_canonical(states, (*VOLATILE, "run_id")).elements()))
                             .encode()).hexdigest()
-    return {**report, "leaks": found, "parquet_rows": None if parquet_rows is None else len(parquet_rows),
+    return {**report, **shape, "source_status": [event.model_dump() for event in outages], "leaks": found, "parquet_rows": None if parquet_rows is None else len(parquet_rows),
             "digest": digest, "failures": failures}
 
 
 def context(cfg: Config, raw_lines) -> str:
-    """Two runs are comparable only with the same input, airport and key."""
+    """Two runs are comparable only with the same input, airport, rules and key."""
     def stable(line):
         try:
             record = json.loads(line)
@@ -128,7 +141,7 @@ def context(cfg: Config, raw_lines) -> str:
         except (ValueError, TypeError, AttributeError, RecursionError):
             return line or ""
 
-    text = cfg.airport.model_dump_json() + "\n".join(sorted(map(stable, raw_lines)))
+    text = cfg.airport.model_dump_json() + cfg.rules.model_dump_json() + METHOD_ID + "\n".join(sorted(map(stable, raw_lines)))
     return hmac.new(cfg.pseudonym_key(), text.encode(), hashlib.sha256).hexdigest()
 
 
@@ -145,6 +158,10 @@ def table(report: dict) -> str:
         rows += [(f"{title}: {reason}", n) for reason, n in sorted(report[key].items(), key=lambda x: (-x[1], x[0]))]
     lines = [f"{name:<34}{n:>9}{n / total:>8.1%}" for name, n in rows]
     lines.append(f"raw = state + dlq + audit : {report['raw']} = {report['state']} + {report['dlq']} + {report['audit']}")
+    lines.append(f"end messages : {report['controls']}, source outages : {report['stale']}")
+    lines.append(f"aircraft : {report['aircraft']}, segments : {report['segments']} "
+                 f"({report['single_point_segments']} of one point), step rule violations : {report['step_violations']}")
+    lines.append("segment flags : " + (", ".join(f"{k} {n}" for k, n in report["flags"].items()) or "none"))
     return "\n".join(lines)
 
 
@@ -152,7 +169,7 @@ def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict
     from .sink import parquet_path
 
     manifest = runs.require_sent(runs.read(cfg, run_id))
-    data = read_run(cfg, manifest, timeout)
+    data = {**read_run(cfg, manifest, timeout), "run_id": manifest["run_id"]}
     path = parquet_path(cfg, manifest["run_id"])
     rows = None
     if path.exists():
@@ -166,6 +183,10 @@ def verify(cfg: Config, run_id: str | None = None, timeout: float = 120) -> dict
     report["matches_earlier_run"] = compare_runs(current, report["digest"], earlier)
     if report["matches_earlier_run"] is False:
         report["failures"].append("result differs from an earlier run of the same input")
+    if report["controls"] != manifest["controls"]:
+        report["failures"].append(f"{manifest['controls']} end messages sent, {report['controls']} in the raw topic")
+    if report["source_status"] != manifest["source_status"]:
+        report["failures"].append("source outages differ between replay and the raw topic")
     report["seconds"] = manifest.get("seconds")   # None: never complete
     if not report["failures"]:
         manifest.update(digest=report["digest"], context=current)

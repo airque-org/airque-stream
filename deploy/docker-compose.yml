@@ -17,7 +17,7 @@ x-flink: &flink
     FLINK_PROPERTIES: |
       jobmanager.rpc.address: jobmanager
       taskmanager.numberOfTaskSlots: 2
-      parallelism.default: 1
+      parallelism.default: 2
       python.client.executable: /opt/pyflink/bin/python
       python.executable: /opt/pyflink/bin/python
 
@@ -53,9 +53,9 @@ services:
     entrypoint: ["/bin/bash", "-ec"]
     command:
       - |
-        for name in raw state dlq audit; do
+        for topic in raw:3 state:3 dlq:1 audit:1; do
           /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists \
-            --topic adsb.$$name.v1 --partitions 1 --replication-factor 1
+            --topic adsb.$${topic%:*}.v1 --partitions $${topic#*:} --replication-factor 1
         done
 
   jobmanager:

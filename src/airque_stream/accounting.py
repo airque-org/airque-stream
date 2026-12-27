@@ -5,10 +5,11 @@ import hashlib
 import json
 import time
 from collections import Counter, OrderedDict, defaultdict
+from math import cos, hypot, radians
 
 from .config import Config
 from .rules.pipeline import apply
-from .schemas import AuditV1, DlqV1, StateV1
+from .schemas import AuditV1, ControlV1, DlqV1, StateV1
 
 TOPIC_OF = {StateV1: "state", DlqV1: "dlq", AuditV1: "audit"}
 
@@ -33,6 +34,31 @@ def dedupe_output(records: list[dict]) -> tuple[list[dict], int, int]:
     return list(first.values()), duplicates, conflicts
 
 
+def segments(states: list[dict]) -> dict[str, list[dict]]:
+    found = defaultdict(list)
+    for state in states:
+        found[state["segment_id"]].append(state)
+    return {name: sorted(points, key=lambda s: s["t_ms"]) for name, points in found.items()}
+
+
+def step_violations(cfg: Config, states: list[dict]) -> int:
+    """Neighbours inside one segment that break the consumer's rule (Airport Operations Twin).
+
+    Written apart from rules/track.py, with the flat distance the consumer uses.
+    """
+    gap, limit = cfg.rules.max_gap_ms, cfg.rules.max_step
+    east_m = 111_320 * cos(radians(cfg.airport.ground.lat))
+    bad = 0
+    for points in segments(states).values():
+        for a, b in zip(points, points[1:]):
+            dt, ground = b["t_ms"] - a["t_ms"], b["surface"] == "ground"
+            distance = hypot((b["lon_deg"] - a["lon_deg"]) * east_m, (b["lat_deg"] - a["lat_deg"]) * 110_540)
+            speed = limit.ground_mps if ground else limit.air_mps
+            bad += not (a["surface"] == b["surface"] and 0 < dt <= (gap.ground if ground else gap.air)
+                        and distance <= limit.tolerance_m + speed * dt / 1000)
+    return bad
+
+
 class Ledger:
     """Reconcile while reading. Raw and output may arrive in either order.
 
@@ -41,24 +67,34 @@ class Ledger:
 
     def __init__(self, cfg: Config, key: bytes, remember_s: float | None = None, clock=time.time):
         self.cfg, self.key, self.remember_s, self.clock = cfg, key, remember_s, clock
-        self._seen = defaultdict(set)
+        self._tracks = {}
+        self._inputs = OrderedDict()     # id of every input record -> (None, since)
         self._expected = OrderedDict()   # id -> (digest, since): no output yet
         self._early = OrderedDict()      # id -> (digest, since): output before its raw record
         self._done = OrderedDict()       # id -> (digest, since)
+        self._controls = 0
         self._raw = self._duplicates = self._conflicts = self._raw_duplicates = self._mismatched = 0
         self._kinds, self._reasons = Counter(), defaultdict(Counter)
 
     def raw(self, line: str | None, raw_ref: str) -> None:
         self._forget()
-        self._raw += 1
-        out = apply(self.cfg, self.key, self._seen, line, raw_ref)
+        record, outputs = apply(self.cfg, self.key, self._tracks, line, raw_ref)
+        if isinstance(record, ControlV1):
+            self._controls += 1
+        else:
+            self._raw += 1
+            name = record.run_id, record.event_id or raw_ref
+            self._raw_duplicates += name in self._inputs
+            self._inputs[name] = None, self.clock()
+        for out in outputs:
+            self._expect(out)
+
+    def _expect(self, out) -> None:
         record = json.loads(out.model_dump_json())
         oid, digest = output_id(record), _digest(TOPIC_OF[type(out)], record)
-        if oid in self._expected or oid in self._done:
-            self._raw_duplicates += 1
-        elif oid in self._early:
+        if oid in self._early:
             self._match(oid, digest, self._early.pop(oid)[0])
-        else:
+        elif oid not in self._done:
             self._expected[oid] = digest, self.clock()
 
     def output(self, topic: str, record: dict) -> None:
@@ -85,15 +121,16 @@ class Ledger:
         if self.remember_s is None:
             return
         limit = self.clock() - self.remember_s
-        while self._done and next(iter(self._done.values()))[1] < limit:
-            self._done.popitem(last=False)
+        for seen in (self._done, self._inputs):
+            while seen and next(iter(seen.values()))[1] < limit:
+                seen.popitem(last=False)
 
     def oldest_missing_s(self) -> float:
         return self.clock() - next(iter(self._expected.values()))[1] if self._expected else 0.0
 
     def report(self) -> dict:
         waiting = len(self._expected)
-        return {"raw": self._raw, "state": self._kinds["state"], "dlq": self._kinds["dlq"],
+        return {"raw": self._raw, "controls": self._controls, "state": self._kinds["state"], "dlq": self._kinds["dlq"],
                 "audit": self._kinds["audit"], "dlq_reasons": dict(self._reasons["dlq"]),
                 "audit_reasons": dict(self._reasons["audit"]), "duplicates": self._duplicates,
                 "conflicts": self._conflicts, "raw_duplicates": self._raw_duplicates,

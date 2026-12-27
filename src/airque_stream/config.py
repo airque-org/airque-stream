@@ -38,16 +38,25 @@ class Airport(_Model):
 class Source(_Model):
     kind: Literal["replay", "synthetic", "live-adsbfi", "live-adsblol"]
     speed: float = Field(default=0, ge=0)
+    stale_after_ms: int = Field(default=30_000, gt=0)
 
 
 class Gap(_Model):
-    ground: int
-    air: int
+    ground: int = Field(default=15_000, gt=0)
+    air: int = Field(default=20_000, gt=0)
+
+
+class MaxStep(_Model):
+    """Above tolerance_m + speed * time between two points, the second one is a jump."""
+    ground_mps: float = Field(default=120, gt=0)
+    air_mps: float = Field(default=400, gt=0)
+    tolerance_m: float = Field(default=25, gt=0)
 
 
 class Rules(_Model):
-    max_gap_ms: Gap | None = None          # used from Phase 2
-    max_disorder_ms: int | None = None     # used from Phase 2
+    max_disorder_ms: int = Field(default=10_000, ge=0)
+    max_gap_ms: Gap = Gap()
+    max_step: MaxStep = MaxStep()
 
 
 class Privacy(_Model):

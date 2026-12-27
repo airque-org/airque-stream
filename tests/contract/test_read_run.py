@@ -33,23 +33,23 @@ def read(found, sent):
 
 def test_complete_run_stops_two_seconds_later():
     data = run_data()
-    got, manifest, took = read(messages(data), len(data["raw"]))
+    got, manifest, took = read(messages(data), data["sent"])
     assert "short" not in got and took == 2 and manifest["seconds"] == 0
-    assert check(CFG, {**got, "raw": data["raw"]}, len(data["raw"]), "synthetic")["failures"] == []
+    assert check(CFG, {**got, "raw": data["raw"]}, data["sent"], "synthetic")["failures"] == []
 
 
 def test_repeated_outputs_do_not_count_towards_completion():
     data = run_data()
     found = messages(data)
-    got, _, _ = read(found[:5] + found, len(data["raw"]))
-    report = check(CFG, {**got, "raw": data["raw"]}, len(data["raw"]), "synthetic")
+    got, _, _ = read(found[:5] + found, data["sent"])
+    report = check(CFG, {**got, "raw": data["raw"]}, data["sent"], "synthetic")
     assert "short" not in got and report["failures"] == [] and report["duplicates"] == 5
 
 
 def test_repeated_event_id_times_out_into_a_failing_report():
     data = run_data()
     data["raw"].append((data["raw"][0][0], "raw-0-999"))
-    sent = len(data["raw"])
+    sent = data["sent"] + 1
     got, manifest, took = read(messages(data), sent)
     assert got["short"] == sent - 1 and took > 120 and "seconds" not in manifest
     failures = check(CFG, {**got, "raw": data["raw"]}, sent, "x")["failures"]

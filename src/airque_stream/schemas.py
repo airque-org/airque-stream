@@ -48,6 +48,25 @@ class RawV1(_Model):
     point: Point
 
 
+class ControlV1(_Model):
+    """Internal: releases the buffered points of one aircraft. "end" also forgets the aircraft."""
+    schema_version: Literal[1] = 1
+    control: Literal["end", "flush"]
+    run_id: str = Field(min_length=1)
+    icao24: str = Field(pattern=r"^~?[0-9a-f]{6}$")
+
+
+class SourceStatusV1(_Model):
+    schema_version: Literal[1] = 1
+    run_id: str
+    airport: str
+    source: str
+    status: Literal["ok", "stale"]
+    at_ms: int                    # when the status changed
+    last_data_ms: int | None      # time of the last valid data
+    detail: str | None = None
+
+
 class StateV1(_Model):
     """The public output. Fields and units follow the AOT replay contract."""
     schema_version: Literal[1] = 1

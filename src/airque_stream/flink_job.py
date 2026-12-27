@@ -6,20 +6,20 @@ from __future__ import annotations
 
 from pyflink.common import Row, Time, Types
 from pyflink.datastream import KeyedProcessFunction, MapFunction, StreamExecutionEnvironment
-from pyflink.datastream.state import MapStateDescriptor, StateTtlConfig
+from pyflink.datastream.state import StateTtlConfig, ValueStateDescriptor
 from pyflink.table import StreamTableEnvironment
 
 from .config import DEMO_KEY, load_config
-from .rules import dedupe
-from .rules.pipeline import finish, screen
-from .schemas import DlqV1, RawV1, StateV1
+from .rules import track
+from .rules.pipeline import screen
+from .schemas import ControlV1, DlqV1, RawV1, StateV1
 
 JOB_NAME = "airque-stream-etl"
 OUTPUT = Types.ROW_NAMED(["kind", "k", "v"], [Types.STRING(), Types.STRING(), Types.STRING()])
 
 
 class Screen(MapFunction):
-    """Row(key, line, partition, offset) -> (state key, key, screen() result)."""
+    """Row(key, line, partition, offset) -> (state key, key, screen() result, line for the track)."""
 
     def open(self, runtime_context):
         self.cfg = load_config()
@@ -27,41 +27,45 @@ class Screen(MapFunction):
 
     def map(self, row):
         out = screen(self.cfg, row[1], f"raw-{row[2]}-{row[3]}", demo_key=self.demo)
-        partition = "|".join(dedupe.state_key(out)) if isinstance(out, RawV1) else ""
-        return partition, row[0], out
+        partition = "|".join(track.state_key(out)) if isinstance(out, (RawV1, ControlV1)) else ""
+        return partition, row[0], out, row[1] if isinstance(out, RawV1) else None
 
 
-class SeenTimes:
-    """The set interface dedupe.step() expects, on top of Flink MapState."""
+class Track(KeyedProcessFunction):
+    """One TrackState per (run_id, aircraft), kept as track.dump(). No timers, no Flink watermarks."""
 
-    def __init__(self, state):
-        self.state = state
-
-    def __contains__(self, t_ms):
-        return self.state.contains(t_ms)
-
-    def add(self, t_ms):
-        self.state.put(t_ms, True)
-
-
-class Finish(KeyedProcessFunction):
     def open(self, runtime_context):
         self.cfg = load_config()
         self.key = self.cfg.pseudonym_key()
-        descriptor = MapStateDescriptor("seen_t_ms", Types.LONG(), Types.BOOLEAN())
+        descriptor = ValueStateDescriptor("track_v2", Types.STRING())
+        # Only cleans up after runs that never sent "end".
         descriptor.enable_time_to_live(StateTtlConfig.new_builder(Time.days(1)).build())
-        self.seen = SeenTimes(runtime_context.get_map_state(descriptor))
+        self.state = runtime_context.get_state(descriptor)
 
     def process_element(self, value, context):
-        _, key, out = value
-        if isinstance(out, RawV1):
-            out = finish(self.cfg, self.key, self.seen, out)
-        if isinstance(out, StateV1):
-            yield Row("state", out.aircraft_id, out.model_dump_json())
-        elif isinstance(out, DlqV1):
-            yield Row("dlq", key, out.model_dump_json())
-        else:
-            yield Row("audit", out.event_id, out.model_dump_json())
+        _, key, record, line = value
+        outputs = [record]
+        if isinstance(record, RawV1):
+            state = track.load(self.state.value())
+            outputs = track.step(self.cfg, self.key, state, record, line)
+            self.state.update(track.dump(state))
+        elif isinstance(record, ControlV1):
+            text = self.state.value()
+            if text is None:   # nothing known about this aircraft: no output, no state
+                return
+            state = track.load(text)
+            outputs = track.flush(self.cfg, self.key, state)
+            if record.control == "end":
+                self.state.clear()
+            else:
+                self.state.update(track.dump(state))
+        for out in outputs:
+            if isinstance(out, StateV1):
+                yield Row("state", out.aircraft_id, out.model_dump_json())
+            elif isinstance(out, DlqV1):
+                yield Row("dlq", key, out.model_dump_json())
+            else:
+                yield Row("audit", out.event_id, out.model_dump_json())
 
 
 def _kafka_table(t, cfg, name, extra="", columns=""):
@@ -93,7 +97,7 @@ def main():
     out = (t.to_data_stream(t.from_path("raw_t"))
            .map(Screen())
            .key_by(lambda value: value[0], key_type=Types.STRING())
-           .process(Finish(), output_type=OUTPUT))
+           .process(Track(), output_type=OUTPUT))
     t.create_temporary_view("routed", t.from_data_stream(out))
     statements = t.create_statement_set()
     for name in ("state", "dlq", "audit"):

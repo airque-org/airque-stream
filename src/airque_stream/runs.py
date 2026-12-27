@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -9,12 +10,22 @@ from pathlib import Path
 
 from .adapters.replay import stamp
 from .config import DEMO_KEY, Config, ConfigError
+from .rules.source_status import replay_statuses
+from .schemas import ControlV1
 
 TOPICS = ("raw", "state", "dlq", "audit")
+ICAO24 = re.compile(r"~?[0-9a-f]{6}")
 
 
 def new_run_id() -> str:
     return f"run-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:12]}"
+
+
+def end_messages(run_id: str, records) -> list[tuple[str, str]]:
+    """(key, value) of one "end" per aircraft in the records: nothing else pushes out its last points."""
+    aircraft = {r.get("icao24") for r in records if r is not None}
+    return [(icao, ControlV1(control="end", run_id=run_id, icao24=icao).model_dump_json())
+            for icao in sorted(a for a in aircraft if isinstance(a, str) and ICAO24.fullmatch(a))]
 
 
 def replay(cfg: Config, lines, label: str) -> dict:
@@ -29,6 +40,8 @@ def replay(cfg: Config, lines, label: str) -> dict:
     run_id, broker = new_run_id(), cfg.kafka.bootstrap
     start = {name: kafka_io.end_offsets(broker, cfg.topic(name)) for name in TOPICS}
 
+    records, sent_lines, ends = [], [], []
+
     def messages():
         previous = None
         for key, line, record in stamp(lines, run_id):
@@ -37,19 +50,25 @@ def replay(cfg: Config, lines, label: str) -> dict:
                 if previous is not None and t_ms > previous:
                     time.sleep((t_ms - previous) / 1000 / cfg.source.speed)
                 previous = max(previous or t_ms, t_ms)
+            records.append(record)
+            sent_lines.append(line)
             yield key, line
+        ends.extend(end_messages(run_id, records))   # same key as the data, so after it
+        yield from ends
 
     manifest = {"run_id": run_id, "input": label, "status": "sending", "started": time.time(), "start": start}
     write(cfg, manifest, latest=True)
     try:
-        sent = kafka_io.produce(broker, cfg.topic("raw"), messages())
+        produced = kafka_io.produce(broker, cfg.topic("raw"), messages())
+        outages = replay_statuses(sent_lines, cfg.airport.icao, cfg.source.stale_after_ms)
+        # end: where this run stops, so that checking it later does not read the records of later runs.
+        manifest.update(status="sent", sent=produced - len(ends), controls=len(ends),
+                        source_status=[event.model_dump() for event in outages],
+                        end={"raw": kafka_io.end_offsets(broker, cfg.topic("raw"))})
+        write(cfg, manifest, latest=True)
     except BaseException:   # also Ctrl-C: the messages already sent must stay attributed
         write(cfg, {**manifest, "status": "failed"}, latest=True)
         raise
-    # Where this run stops: checking it later must not read the records of later runs.
-    manifest.update(status="sent", sent=sent, controls=0,
-                    end={"raw": kafka_io.end_offsets(broker, cfg.topic("raw"))})
-    write(cfg, manifest, latest=True)
     return manifest
 
 
