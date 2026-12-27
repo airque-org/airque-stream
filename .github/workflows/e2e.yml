@@ -8,4 +8,6 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: docker compose -f deploy/docker-compose.yml --profile demo run --rm --build demo
+      - run: |
+          . deploy/out_dir.sh out
+          docker compose -f deploy/docker-compose.yml --profile demo run --rm --build demo

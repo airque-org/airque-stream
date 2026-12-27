@@ -103,6 +103,7 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.app
     image: airque-stream-app:0.1.0
+    user: "${AIRQUE_UID:-10001}:${AIRQUE_GID:-10001}"   # see deploy/out_dir.sh
     depends_on:
       submit: {condition: service_completed_successfully}
     environment: *airque-env

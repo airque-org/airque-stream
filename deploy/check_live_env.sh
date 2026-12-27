@@ -3,6 +3,7 @@
 # usage: deploy/check_live_env.sh preflight|canary [compose project]   (canary takes about 14 minutes)
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+. deploy/out_dir.sh "${AIRQUE_LIVE_OUT_DIR:-out-live}"
 mode=${1:?usage: check_live_env.sh preflight|canary [project]} project=${2:-airque-live}
 dc() { docker compose -p "$project" -f deploy/docker-compose.live.yml --profile tools "$@"; }
 tool() { dc run --rm --no-deps -T tools "$@"; }

@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 mode=${1:?usage: recovery.sh replay|live [flushes]} flushes=${2:-0}
 out=$PWD/out-recovery/$mode-$flushes-$(date -u +%Y%m%dT%H%M%SZ)
-mkdir -p "$out"
+. deploy/out_dir.sh "$out"
 if [ "$mode" = live ]; then
   export AIRQUE_LIVE_KAFKA_PORT=${AIRQUE_LIVE_KAFKA_PORT:-29095} AIRQUE_LIVE_UI_PORT=${AIRQUE_LIVE_UI_PORT:-8085}
   export AIRQUE_LIVE_OUT_DIR=$out
