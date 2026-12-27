@@ -33,8 +33,14 @@ case $signal in
     echo "killed the taskmanager once" ;;
 esac
 [ -z "$signal" ] || echo "sent SIG$signal after 30 s"
+sent=$SECONDS
 status=0
 wait "$live" || status=$?
+# The run lasts a minute: a signal that did nothing leaves it going for another half.
+if [ -n "$signal" ] && [ $((SECONDS - sent)) -ge 15 ]; then
+  echo "FAIL: live went on for $((SECONDS - sent)) s after SIG$signal"
+  status=1
+fi
 echo "== live (exit $status)"; cat "$out/live.txt"
 checked=0
 wait "$verify" || checked=$?
