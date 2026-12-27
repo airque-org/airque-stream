@@ -19,6 +19,9 @@ history through Kafka and Flink:
 | dropped: military | 14 | 0.1 % |
 | dead letter: airborne without any altitude | 7 | 0.0 % |
 
+The 15,672 kept points form 884 segments (285 of a single point): 684 start after a silence, 67 at
+lift-off or touch-down, none at a position jump. No record was late or repeated.
+
 `raw = state + dlq + audit`: 25,051 = 15,672 + 7 + 9,372. The Flink output equals the in-process
 result record by record, two runs give the same result, and no address, registration or callsign
 of the 203 input aircraft appears in the state topic or the Parquet file. Kept: 133 aircraft.
@@ -42,7 +45,7 @@ one airport either: `run_local` applies the same rules in one Python process.
 docker compose -f deploy/docker-compose.yml --profile demo run --rm --build demo
 ```
 
-This starts Kafka 4.3.2 and Flink 2.3.1, submits the job, replays 142 invented records with known
+This starts Kafka 4.3.2 and Flink 2.3.1, submits the job, replays 179 invented records with known
 faults, writes Parquet to `out/` and prints the accounting table. It ends with `PASS` or a non-zero
 exit code. Ports are bound to `127.0.0.1` only. Stop with
 `docker compose -f deploy/docker-compose.yml down`.
@@ -103,20 +106,41 @@ adsb.lol release --slice--> file --replay--> adsb.raw.v1 --Flink--> adsb.state.v
                                                             '-----> adsb.audit.v1
 ```
 
-Rules, in order: validate, privacy, geofence (ground 5 km, air 30 km), dedupe (run, aircraft,
-time), convert to metres and metres per second. They are plain functions in `airque_stream.rules`;
-the Flink job only connects them to Kafka and keyed state.
+Rules, in order: validate, privacy, geofence (ground 5 km, air 30 km); then per run and aircraft:
+drop repeats, reject late points, sort by time, cut segments; then convert to metres and metres per
+second. They are plain functions in `airque_stream.rules`; the Flink job only connects them to Kafka
+and keyed state.
+
+**Order and late points.** Each aircraft has its own watermark: its newest time minus
+`max_disorder_ms` (10 s). Flink's built-in watermarks are not used. A point older than the watermark
+goes to the dead letter topic as `late`. Because only the aircraft's own order counts, `run_local`
+and the Flink job give the same records, whatever the number of partitions.
+
+**Segments.** A new `segment_id` starts when the local day, or ground/air, changes, after a silence
+longer than `max_gap_ms`, or at a step longer than `max_step` allows. The first point of the segment
+says why in `quality_flags`: `segment_day`, `segment_surface`, `segment_gap`, `position_jump`.
+Join two points with a line only if they share a `segment_id`.
+
+**Control messages.** Points stay buffered until a newer one pushes them out. A replay therefore ends
+with one `{"control": "end", "run_id": ..., "icao24": ...}` per aircraft on the raw topic; `flush`
+does the same but keeps the aircraft's state. `run_local` flushes when its input ends.
+
+**Source outages.** `run_local` (`Result.source_status`) and the run manifest list gaps in the data
+longer than `source.stale_after_ms` (30 s), over all aircraft together.
 
 A position flagged "stale" by readsb is kept and marked `after_signal_gap`: it is the first
 observation after a gap, and dropping it would remove much of the ground track.
 
 ## Known limits
 
-- **No gap or jump splitting yet.** `segment_id` is one per aircraft and day. Do not draw a line
-  between two points just because they share it; check the time between them.
-- No event-time windows or watermarks; records are processed in arrival order.
+- `position_jump` is proven by the synthetic sample only: the real hour has none.
+- **Do not cancel the job before `verify` passes.** Kafka offsets are committed, so cancelling and
+  submitting again loses the points still buffered.
+- An aircraft that never gets `end` or `flush` keeps its last points until its state expires (1 day),
+  and they are never written.
 - Checkpoints are switched on, but recovery has not been tested. Delivery is at least once.
-- One partition, parallelism 1. No live sources, no SSE bridge.
+- Raw and state have 3 partitions, parallelism 2. No live sources, no SSE bridge.
+- The job state of earlier versions cannot be reused: run `down` before upgrading.
 - `phase` is always `unknown`; `height_normal_m` is always null. Heights are source heights.
 - One replay at a time: dead letters without a readable `run_id` are attributed by topic offset.
 - `verify` and `sink` accept only runs whose replay finished. Manifests written by an older version
