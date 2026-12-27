@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - run: pip install -e ".[dev,kafka,parquet]"
+      - run: pip install -e ".[dev,kafka,parquet,live]"
       - run: pytest -q
   # Reads every file, the Flink job included, without running it. The Docker run is e2e.yml.
   static:
