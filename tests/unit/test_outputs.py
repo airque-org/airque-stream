@@ -5,7 +5,7 @@ import json
 import pytest
 from live_fixtures import CALLSIGN, HEX, REGISTRATION, Clock, Feed, aircraft
 
-from airque_stream import forward, save
+from airque_stream import forward, save, show
 
 
 def fake():
@@ -56,3 +56,16 @@ def test_adsb_fi_and_bad_targets_are_refused_before_anything_happens(tmp_path):
     with pytest.raises(ValueError, match="http"):
         forward("example.com", **options)
     assert not feed.calls and not list(tmp_path.iterdir())
+
+
+def test_show_prints_a_readable_table_of_the_chosen_columns(capsys):
+    options = fake()[1]
+    show(minutes=2, fields=["type", "speed"], **options)
+    out = capsys.readouterr().out
+    assert "1 aircraft" in out and "A320" in out and "km/h" in out and "CLASS" not in out and "ODbL" in out
+    for identity in (HEX, CALLSIGN, REGISTRATION):
+        assert identity not in out
+    feed, options = fake()
+    with pytest.raises(ValueError, match="type"):
+        show(fields=["colour"], **options)
+    assert not feed.calls

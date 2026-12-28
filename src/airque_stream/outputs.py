@@ -1,18 +1,20 @@
-"""save() and forward(): live states into a file or to another application, without writing a loop.
+"""show(), save() and forward(): live states printed, stored or sent on, without writing a loop.
 
-Both take only sources whose licence allows storing and passing on, which of the built-in ones is
-adsb.lol (ODbL 1.0). Both take the airport options of stream().
+save() and forward() take only sources whose licence allows storing and passing on, which of the
+built-in ones is adsb.lol (ODbL 1.0). All take the airport options of stream().
 """
 from __future__ import annotations
 
 import csv
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .schemas import StateV1
-from .viewer import SOURCES, stream
+from .viewer import COLUMNS, SOURCES, Board, airport_config, stream
 
 SHARABLE = ("adsb.lol",)
 NOTICE = ("Aircraft data: adsb.lol contributors (https://adsb.lol), Open Database License (ODbL) 1.0\n"
@@ -21,6 +23,60 @@ NOTICE = ("Aircraft data: adsb.lol contributors (https://adsb.lol), Open Databas
           "and offer it under the same licence.\n")
 BATCH = 100          # forward(): at most this many states in one send
 TIMEOUT_S = 10
+
+
+# what show() can print: name -> (heading, width); in the order of Board.row() after its number
+SHOWN = {"id": ("ID", 4), "type": ("TYPE", 5), "class": ("CLASS", 12), "height": ("HEIGHT m", 11),
+         "speed": ("km/h", 5), "heading": ("HEADING", 7), "climb": ("CLIMB m/s", 9)}
+assert len(SHOWN) == len(COLUMNS) - 1
+
+
+def show(airport: str = "EDDF", minutes: float | None = 2, *, fields: Sequence[str] | None = None,
+         source: str = "adsb.lol", every: float | None = None, transport=None, clock=time.time,
+         sleep=time.sleep, **options) -> None:
+    """Print a readable table of the aircraft around an airport, again after each request.
+
+    show("EDDF")                                     # two minutes, every column
+    show("EDDF", fields=["type", "height", "speed"]) # your columns, in your order
+
+    Columns: id, type, class, height (GPS or barometric, or "ground"), speed (km/h), heading, climb.
+    "#" is the same aircraft from table to table; the time is the airport's. Nothing is written to
+    disk. `options` are those of stream() (radius_km, lat, lon, timezone).
+    """
+    names = list(SHOWN) if fields is None else fields
+    if isinstance(names, str) or not names or any(name not in SHOWN for name in names):
+        raise ValueError(f"fields is a list of names out of: {', '.join(SHOWN)}")
+    cfg = airport_config(airport, source=source, every=every, **options)
+    board, zone = Board(cfg.airport, 0, source), ZoneInfo(cfg.airport.timezone)
+    wait = cfg.source.poll_interval_s
+    board.gone_ms = max(board.gone_ms, round(wait * 2500))
+    printed, new = None, False
+
+    def table(*_, last=False) -> None:
+        nonlocal printed, new
+        if not new or (not last and printed is not None and clock() - printed < wait * 0.9):
+            return
+        printed, new = clock(), False
+        latest = board.latest()
+        when = datetime.fromtimestamp(max(s.t_ms for s in latest) / 1000, zone)
+        print(f"\n{cfg.airport.icao}  {when:%H:%M:%S}  {len(latest)} aircraft")
+        print("  ".join([f"{'#':>3}"] + [f"{SHOWN[n][0]:>{SHOWN[n][1]}}" for n in names]))
+        for state in latest:
+            values = dict(zip(SHOWN, board.row(state)[1:]))
+            print("  ".join([f"{board.numbers[state.aircraft_id]:>3}"]
+                            + [f"{values[n]:>{SHOWN[n][1]}}" for n in names]))
+
+    states = stream(airport, minutes, source=source, every=every, on_status=table, transport=transport,
+                    clock=clock, sleep=sleep, **options)
+    print("waiting for the first aircraft...", flush=True)
+    try:
+        for state in states:
+            board.add(state)
+            new = True
+    except KeyboardInterrupt:
+        print("stopped")
+    table(last=True)
+    print(f"\n{SOURCES[source]['credit']}")
 
 
 def _check(source: str, options: dict) -> None:

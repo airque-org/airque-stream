@@ -20,6 +20,8 @@ All use adsb.lol data by default, whose licence (ODbL 1.0) allows storing and pa
 ```python
 import airque_stream as aq
 
+aq.show("EDDF")                                  # a readable table after each request
+aq.show("EDDF", fields=["type", "height", "speed"])
 aq.save("eddf.csv", minutes=60)                  # or .jsonl; the licence notice is written next to it
 aq.forward("http://localhost:8000/positions")    # HTTP POST, JSON, until you stop it
 aq.forward(my_function)                          # or hand each batch to your own function
