@@ -15,6 +15,19 @@ An early release (v0.4.0) by one person. There is no evidence of stable long-ter
 
 ## Use the live data in your own program
 
+Three calls, all with `source="adsb.lol"` data, whose licence (ODbL 1.0) allows storing and passing on:
+
+```python
+import airque_stream as aq
+
+aq.save("eddf.csv", minutes=60)                  # or .jsonl; the licence notice is written next to it
+aq.forward("http://localhost:8000/positions")    # HTTP POST, JSON, until you stop it
+aq.forward(my_function)                          # or hand each batch to your own function
+```
+
+A forwarded message is `{"source", "license", "attribution", "states": [...]}`; one that fails is
+reported and dropped. Both refuse adsb.fi. For anything else, take the states one by one:
+
 ```python
 # pip install "airque-stream[live] @ git+https://github.com/airque-org/airque-stream"
 import airque_stream as aq
