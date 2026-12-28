@@ -9,7 +9,7 @@ matplotlib.use("Agg")
 
 from live_fixtures import CALLSIGN, HEX, REGISTRATION, Clock, Feed, aircraft  # noqa: E402
 
-from airque_stream import viewer, watch  # noqa: E402
+from airque_stream import stream, viewer, watch  # noqa: E402
 
 KEY_NAME = "AIRQUE_PSEUDONYM_KEY"
 
@@ -93,6 +93,19 @@ def test_options_are_checked_and_shape_the_configuration():
                   {"radius_km": 0}, {"radius_km": 1000}):
         with pytest.raises(ValueError):
             viewer.airport_config("EDDF", **wrong)
+
+
+def test_stream_gives_states_and_leaves_no_key(monkeypatch, capsys):
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    clock = Clock()
+    feed = Feed(clock, *[[aircraft(lon=8.50 + n * 0.002)] for n in range(10)])
+    got = list(stream("EDDF", 2, source="adsb.lol", every=30, transport=feed, clock=clock, sleep=clock.sleep))
+    assert got and got[0].type_code == "A320" and "api.adsb.lol" in str(feed.calls[0])
+    printed = capsys.readouterr()
+    assert printed.out == "" and "ODbL" in printed.err
+    for identity in (HEX, CALLSIGN, REGISTRATION):
+        assert identity not in str([s.model_dump() for s in got])
+    assert KEY_NAME not in os.environ
 
 
 def states(*points):

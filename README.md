@@ -11,7 +11,24 @@ or in a single Python process.
 *One real hour, Frankfurt (EDDF), 2025-11-15 12:00–13:00 UTC, kept airline flights only. Lines are
 smoothed for display; the numbers come from the raw points. Data: adsb.lol contributors, ODbL 1.0.*
 
-An early release (v0.3.0) by one person. There is no evidence of stable long-term operation.
+An early release (v0.4.0) by one person. There is no evidence of stable long-term operation.
+
+## Use the live data in your own program
+
+```python
+# pip install "airque-stream[live] @ git+https://github.com/airque-org/airque-stream"
+import airque_stream as aq
+
+for s in aq.stream("EDDF", source="adsb.lol", every=30):
+    print(s.model_dump(mode="json"))     # store it, or send it on to your application
+```
+
+`source`, `every`, `radius_km`, `minutes` (default: until you stop it) and the airport options are
+the ones of `watch` below. A state arrives when it is final, so after the next request. Set
+`AIRQUE_PSEUDONYM_KEY` (32 characters or more, keep it secret) to get the same aircraft IDs across
+runs; they still change every day. What you may do with the data depends on the source: adsb.fi does
+not allow storing or passing it on; adsb.lol is ODbL 1.0, so give the credit and keep a database you
+share under the same licence.
 
 ## Watch a live airport in a notebook
 

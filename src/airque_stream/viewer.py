@@ -1,6 +1,7 @@
-"""watch(): a live map and aircraft list in a notebook (extra: airque-stream[notebook]).
+"""watch() and stream(): live aircraft around an airport without writing a configuration.
 
-A thin layer over stream_local: it builds the configuration, draws, and writes nothing to disk.
+Thin layers over stream_local: they build the configuration and write nothing to disk. stream() needs
+airque-stream[live]; watch() draws in a notebook and needs airque-stream[notebook].
 The aircraft list holds what StateV1 holds, so there is no callsign and no registration.
 """
 from __future__ import annotations
@@ -8,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import sys
 import time
+from collections.abc import Iterator
 from importlib.resources import files
 from math import atan2, cos, degrees, hypot, radians
 
@@ -35,7 +38,7 @@ SOURCES = {
 }
 MAX_RADIUS_KM = 460               # the feeds answer for 250 nautical miles at most
 REDRAW_S, GONE_MS = 5, 60_000     # redraw at most this often; an aircraft this long unheard leaves
-COLOURS = {"air": "#c2255c", "ground": "#2b8a3e"}   # neither is near the blue of the rivers
+COLOURS = {"air": "#e8710a", "ground": "#2b8a3e"}   # neither is near the blue of the rivers
 MARKER_SIZE = {"air": 19, "ground": 14}
 PAPER = "#ffffff"
 # layer of a basemap -> colour, width; drawn in this order
@@ -82,6 +85,41 @@ def airport_config(airport: str, lat: float | None = None, lon: float | None = N
                   source=Source(kind=kind, poll_interval_s=every, stale_after_ms=max(30_000, wait_ms)),
                   rules=Rules(max_disorder_ms=2000, max_gap_ms=gap), kafka=Kafka(topic_prefix="live"),
                   storage=Storage(parquet=False))
+
+
+def _start(cfg: Config, **options) -> Iterator[StateV1]:
+    """stream_local with a pseudonym key made for this call when the environment has none."""
+    name = cfg.privacy.key_env
+    made = not os.environ.get(name)
+    if made:
+        os.environ[name] = secrets.token_hex(32)
+    try:   # stream_local reads the key when it is called
+        return stream_local(cfg, **options)
+    finally:
+        if made:
+            del os.environ[name]
+
+
+def stream(airport: str = "EDDF", minutes: float | None = None, *, source: str = "adsb.fi",
+           every: float | None = None, lat: float | None = None, lon: float | None = None,
+           timezone: str | None = None, radius_km: float = 30, on_status=None, transport=None,
+           clock=time.time, sleep=time.sleep) -> Iterator[StateV1]:
+    """Cleaned live states of the airline aircraft around an airport, one by one, for your own program.
+
+    for s in stream("EDDF", source="adsb.lol", every=30):
+        send(s.model_dump(mode="json"))
+
+    The options mean what they mean in watch(); `minutes=None` runs until you stop it. A state arrives
+    when it is final, so after the next request. The source's terms are printed to stderr: adsb.fi
+    allows personal, non-commercial use only, no storing or redistributing; for that use adsb.lol
+    (ODbL 1.0). Without AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ
+    between calls. A refusal by the source raises airque_stream.adapters.live.SourceError.
+    """
+    cfg = airport_config(airport, lat, lon, timezone, radius_km, source, every)
+    states = _start(cfg, on_status=on_status, transport=transport, clock=clock, sleep=sleep,
+                    max_seconds=None if minutes is None else minutes * 60)
+    print(f"{SOURCES[source]['credit']}. {SOURCES[source]['terms']}", file=sys.stderr)
+    return states
 
 
 def load_basemap(icao: str) -> dict | None:
@@ -311,16 +349,8 @@ def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None
         board.status = event.status
         draw()
 
-    name = cfg.privacy.key_env
-    made = not os.environ.get(name)
-    if made:
-        os.environ[name] = secrets.token_hex(32)
-    try:   # stream_local reads the key when it is called
-        states = stream_local(cfg, on_status=on_status, transport=transport, clock=clock, sleep=sleep,
-                              max_seconds=None if minutes is None else minutes * 60)
-    finally:
-        if made:
-            del os.environ[name]
+    states = _start(cfg, on_status=on_status, transport=transport, clock=clock, sleep=sleep,
+                    max_seconds=None if minutes is None else minutes * 60)
 
     print(terms)
     draw(force=True)
