@@ -19,6 +19,14 @@ The MIT licence covers the code only and does not relicense any data.
 
 This repository contains no adsb.lol data files. The synthetic sample is invented.
 
+Live data: the one-call functions and `live` read the adsb.lol API (default) or adsb.fi from your own
+machine; nothing passes through this project. adsb.lol data is ODbL 1.0, and commercial use of their
+API needs their sponsorship (<https://www.adsb.lol/sponsor>). adsb.fi data is for personal,
+non-commercial use only. When you publish a picture or a result made from adsb.lol data, say:
+
+> Contains information from adsb.lol (https://adsb.lol), which is made available under the Open
+> Database License (ODbL): https://opendatacommons.org/licenses/odbl/1-0/
+
 `docs/eddf-hour-light.png` and `docs/eddf-hour-dark.png` are drawn from adsb.lol data: release
 `v2025.11.15-planes-readsb-prod-0`, adsb.lol contributors,
 <https://github.com/adsblol/globe_history_2025>, ODbL 1.0.
