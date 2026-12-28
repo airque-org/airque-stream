@@ -1,12 +1,17 @@
 # airque-stream
 
-Live aircraft around an airport in one call: clean, privacy-filtered tracks from open ADS-B data,
-in a single Python process or with Kafka and Flink.
+**Two lines to see real flights, live.** In [Google Colab](https://colab.new) or Jupyter:
 
 ```python
-import airque_stream as aq
-planes = aq.snapshot("EDDF")        # the airline aircraft around Frankfurt right now
+!pip install -q "airque-stream[notebook] @ git+https://github.com/airque-org/airque-stream"
+import airque_stream as aq; aq.watch("EDDF")
 ```
+
+A map of the airline aircraft around Frankfurt right now, redrawn for five minutes. No account, no
+key, no configuration. Real ADS-B data from [adsb.lol](https://adsb.lol) (ODbL 1.0).
+
+Behind it: clean, privacy-filtered tracks from open ADS-B data, in a single Python process or with
+Kafka and Flink.
 
 [Live data in one call](#live-data-in-one-call) · [Without Docker](#try-it-without-docker) ·
 [Pipeline](#the-pipeline) · [Licences](#licences-and-data-boundary)
