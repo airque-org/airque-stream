@@ -35,6 +35,7 @@ SOURCES = {
     "adsb.lol": {"kind": "live-adsblol", "every": 10,
                  "credit": "Data: adsb.lol contributors (https://adsb.lol), ODbL 1.0",
                  "terms": "Keep this credit on anything you share; a database made from it stays ODbL 1.0.\n"
+                          "Commercial use of the adsb.lol API needs their sponsorship (https://www.adsb.lol/sponsor).\n"
                           "Without ADSBLOL_API_KEY one address gets 500 requests a day."},
 }
 MAX_RADIUS_KM = 460               # the feeds answer for 250 nautical miles at most

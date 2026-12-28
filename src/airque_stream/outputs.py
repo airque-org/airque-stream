@@ -18,8 +18,9 @@ from .schemas import StateV1
 from .viewer import COLUMNS, SOURCES, Board, airport_config, stream
 
 SHARABLE = ("adsb.lol",)
+LICENSE_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 NOTICE = ("Aircraft data: adsb.lol contributors (https://adsb.lol), Open Database License (ODbL) 1.0\n"
-          "https://opendatacommons.org/licenses/odbl/1-0/\n"
+          f"{LICENSE_URL}\n"
           "Processed by airque-stream. If you share this data or a database made from it, keep this notice\n"
           "and offer it under the same licence.\n")
 BATCH = 100          # forward(): at most this many states in one send
@@ -195,7 +196,7 @@ def forward(to: str | Callable[[dict], None], airport: str = "EDDF", minutes: fl
     forward("http://localhost:8000/positions")   # HTTP POST with JSON
     forward(my_function)                         # or call your own function
 
-    Each message is {"source", "license", "attribution", "states": [...]} with at most 100 states,
+    Each message is {"source", "license", "license_url", "attribution", "states": [...]} with at most 100 states,
     sent about once per request to the source. `headers` go with each POST (for a token). A message
     that fails is reported and dropped, not sent again. Returns {"sent": n, "failed": n} in states.
     """
@@ -210,7 +211,7 @@ def forward(to: str | Callable[[dict], None], airport: str = "EDDF", minutes: fl
             batch = waiting[:BATCH]
             del waiting[:BATCH]
             try:
-                send({"source": source, "license": "ODbL-1.0",
+                send({"source": source, "license": "ODbL-1.0", "license_url": LICENSE_URL,
                       "attribution": "adsb.lol contributors (https://adsb.lol)", "states": batch})
                 counts["sent"] += len(batch)
             except Exception as error:   # its message may carry the address or a token: the type only

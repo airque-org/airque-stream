@@ -77,7 +77,7 @@ aq.forward("http://localhost:8000/positions", headers={"Authorization": "Bearer 
 aq.forward(my_function)
 ```
 
-A message is `{"source", "license", "attribution", "states": [...]}`, at most 100 states. One that
+A message is `{"source", "license", "license_url", "attribution", "states": [...]}`, at most 100 states. One that
 fails is reported and dropped, not sent again. `save` and `forward` refuse adsb.fi.
 
 ### stream: your own loop
@@ -105,7 +105,8 @@ A state arrives when it is final, so after the next request.
 - **adsb.lol** ([site](https://adsb.lol/)) is ODbL 1.0: you may store and pass on the data; give the
   credit and keep a database you share under the same licence. Without `ADSBLOL_API_KEY` one address
   gets 500 requests a day, about 80 minutes at 10 s. Shared addresses, as in Colab, may hit this
-  sooner.
+  sooner. **Commercial use of the adsb.lol API needs their
+  [sponsorship](https://www.adsb.lol/sponsor)**; the data licence does not replace that.
 - **adsb.fi** ([site](https://adsb.fi/)) is for personal, non-commercial use only: do not store or
   redistribute it.
 - Read the source's current terms before you build on it.
