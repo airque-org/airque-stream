@@ -11,7 +11,106 @@ or in a single Python process.
 *One real hour, Frankfurt (EDDF), 2025-11-15 12:00–13:00 UTC, kept airline flights only. Lines are
 smoothed for display; the numbers come from the raw points. Data: adsb.lol contributors, ODbL 1.0.*
 
-An early release (v0.3.0) by one person. There is no evidence of stable long-term operation.
+An early release (v0.4.0) by one person. There is no evidence of stable long-term operation.
+
+## Live data in one call
+
+The live aircraft around an airport, without a configuration or a key. Install once:
+
+```bash
+pip install "airque-stream[notebook] @ git+https://github.com/airque-org/airque-stream"
+```
+
+(`[live]` instead of `[notebook]` is enough for everything but `watch`.)
+
+| you want | call | you get | runs for |
+|---|---|---|---|
+| a map | `aq.watch("EDDF")` | map and list in a notebook | 5 minutes |
+| to read it | `aq.show("EDDF")` | a printed table after each request | 2 minutes |
+| values in a variable | `planes = aq.snapshot("EDDF")` | a list, one item per aircraft | about 25 s |
+| a file | `aq.save("eddf.csv")` | `.csv` or `.jsonl` | 5 minutes |
+| to feed your application | `aq.forward(url_or_function)` | JSON messages | until you stop it |
+| to write the loop yourself | `aq.stream("EDDF")` | one state at a time | until you stop it |
+
+All of them use adsb.lol data by default (ODbL 1.0, see below), leave out callsigns and
+registrations, and keep only airline aircraft.
+
+### snapshot: values in a variable
+
+```python
+import airque_stream as aq
+
+planes = aq.snapshot("EDDF")
+for p in planes:
+    print(p.type, p.speed_kmh, p.height_m)
+
+import pandas as pd                      # not installed by this package
+pd.DataFrame(planes)
+```
+
+Fields of an item: `id`, `type`, `aircraft_class`, `surface`, `lat`, `lon`, `height_m`,
+`height_reference` (`"GPS"` or `"baro"`: they differ), `speed_kmh`, `heading`, `climb_ms`, `time`.
+A value the source did not give is `None`; on the ground there is no height.
+
+### show: a readable table
+
+```python
+aq.show("EDDF")
+aq.show("EDDF", fields=["type", "height", "speed"])
+```
+
+Columns: `id`, `type`, `class`, `height`, `speed`, `heading`, `climb`. The number in `#` stays with
+its aircraft from table to table.
+
+### save: a file
+
+```python
+aq.save("eddf.csv", minutes=60)          # or eddf.jsonl; running again appends
+```
+
+The licence notice is written to `eddf.csv.LICENSE.txt`: keep it with the data.
+
+### forward: your application
+
+```python
+aq.forward("http://localhost:8000/positions", headers={"Authorization": "Bearer ..."})
+aq.forward(my_function)
+```
+
+A message is `{"source", "license", "attribution", "states": [...]}`, at most 100 states. One that
+fails is reported and dropped, not sent again. `save` and `forward` refuse adsb.fi.
+
+### stream: your own loop
+
+```python
+for s in aq.stream("EDDF"):
+    print(s.model_dump(mode="json"))     # every field, raw units (m, m/s)
+
+for kind, lat, lon in aq.stream("EDDF", fields=["type_code", "lat_deg", "lon_deg"]):
+    print(kind, lat, lon)                # only these, into your variables
+```
+
+A state arrives when it is final, so after the next request.
+
+### Options, licence and limits
+
+| option | default | meaning |
+|---|---|---|
+| `source` | `"adsb.lol"` | `"adsb.lol"` or `"adsb.fi"` |
+| `every` | 10 s / 5 s | seconds between requests (at least 10 / 2) |
+| `radius_km` | 30 | how far around the airport, at most 460 |
+| `minutes` | see above | for `watch`, `show`, `save`, `forward`, `stream`; `None` runs until you stop |
+| `lat`, `lon`, `timezone` | | all three, for an airport other than EDDF and EDDM |
+
+- **adsb.lol** ([site](https://adsb.lol/)) is ODbL 1.0: you may store and pass on the data; give the
+  credit and keep a database you share under the same licence. Without `ADSBLOL_API_KEY` one address
+  gets 500 requests a day, about 80 minutes at 10 s. Shared addresses, as in Colab, may hit this
+  sooner.
+- **adsb.fi** ([site](https://adsb.fi/)) is for personal, non-commercial use only: do not store or
+  redistribute it.
+- Read the source's current terms before you build on it.
+- Aircraft IDs differ between calls. Set `AIRQUE_PSEUDONYM_KEY` (32 characters or more, keep it
+  secret) to keep them; they still change every day.
 
 ## Watch a live airport in a notebook
 
@@ -26,25 +125,13 @@ import airque_stream as aq
 aq.watch("EDDF")            # five minutes; minutes=None runs until you stop the cell
 ```
 
-A map and a list of the aircraft, redrawn every few seconds, without callsigns or registrations.
-No key and no configuration: a pseudonym key is made for the call. EDDF and EDDM are built in, with
-a sketch map of runways, rivers, motorways and towns. For another airport give its
-position, `aq.watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")`; it is drawn without
-a map unless you make one with `python scripts/make_basemap.py EGLL` in a clone.
-
-| option | default | meaning |
-|---|---|---|
-| `source` | `"adsb.fi"` | `"adsb.fi"` or `"adsb.lol"` |
-| `every` | 5 s / 10 s | seconds between requests (at least 2 / 10) |
-| `radius_km` | 30 | how far around the airport, at most 460 |
-| `trail_seconds` | 120 | how much of each track stays; 0 for none |
-| `minutes` | 5 | how long; `None` until you stop the cell |
-
-By default the data comes from [adsb.fi](https://adsb.fi/): personal, non-commercial use only, do not
-store or redistribute it. With `source="adsb.lol"` it comes from [adsb.lol](https://adsb.lol/) under
-ODbL 1.0: keep the credit on the picture when you share it. Without `ADSBLOL_API_KEY` one address
-gets 500 requests a day, about 80 minutes at 10 s. Read the source's current terms. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
-settings > omit code cell output). Addresses shared by many users, as in Colab, may be refused.
+A map and a list of the aircraft, redrawn every few seconds. EDDF and EDDM are built in, with a
+sketch map of runways, rivers, motorways and towns. For another airport give its position,
+`aq.watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")`; it is drawn without a map
+unless you make one with `python scripts/make_basemap.py EGLL` in a clone. `trail_seconds` sets how
+much of each track stays (default 120, 0 for none). Keep the credit on the picture when you share
+it. Notebooks can save cell output; with adsb.fi data switch that off (Colab: Edit > Notebook
+settings > omit code cell output).
 
 ## Try it without Docker
 
@@ -247,8 +334,8 @@ with StateConsumer("localhost:29092", airport="EDDF") as stream:
         print(state.aircraft_id, state.lon_deg, state.lat_deg, state.t_ms)
 ```
 
-The stable names are `load_config`, `run_local`, `stream_local`, `watch`, `StateV1`, `exclusion_reason`
-and `StateConsumer`. For non-Python consumers, `schemas/state.v1.schema.json` describes the output and
+The stable names are `watch`, `show`, `snapshot`, `save`, `forward`, `stream` ([above](#live-data-in-one-call)),
+`load_config`, `run_local`, `stream_local`, `StateV1`, `exclusion_reason` and `StateConsumer`. For non-Python consumers, `schemas/state.v1.schema.json` describes the output and
 `schemas/source_status.v1.schema.json` the status topic.
 
 ## How it works
