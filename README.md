@@ -1,7 +1,15 @@
 # airque-stream
 
-Turns raw aircraft positions into clean, privacy-filtered airport tracks, with Kafka and Flink
-or in a single Python process.
+Live aircraft around an airport in one call: clean, privacy-filtered tracks from open ADS-B data,
+in a single Python process or with Kafka and Flink.
+
+```python
+import airque_stream as aq
+planes = aq.snapshot("EDDF")        # the airline aircraft around Frankfurt right now
+```
+
+[Live data in one call](#live-data-in-one-call) · [Without Docker](#try-it-without-docker) ·
+[Pipeline](#the-pipeline) · [Licences](#licences-and-data-boundary)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/eddf-hour-dark.png">
@@ -34,6 +42,20 @@ pip install "airque-stream[notebook] @ git+https://github.com/airque-org/airque-
 
 All of them use adsb.lol data by default (ODbL 1.0, see below), leave out callsigns and
 registrations, and keep only airline aircraft.
+
+### watch: a map in a notebook
+
+```python
+aq.watch("EDDF")                    # five minutes; minutes=None runs until you stop the cell
+```
+
+A map and a list of the aircraft, redrawn every few seconds, in Colab or Jupyter. EDDF and EDDM are
+built in, with a sketch map of runways, rivers, motorways and towns. For another airport give its
+position, `aq.watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")`; it is drawn without
+a map unless you make one with `python scripts/make_basemap.py EGLL` in a clone. `trail_seconds` sets
+how much of each track stays (default 120, 0 for none). Keep the credit on the picture when you
+share it. Notebooks can save cell output; with adsb.fi data switch that off (Colab: Edit > Notebook
+settings > omit code cell output).
 
 ### snapshot: values in a variable
 
@@ -112,27 +134,6 @@ A state arrives when it is final, so after the next request.
 - Read the source's current terms before you build on it.
 - Aircraft IDs differ between calls. Set `AIRQUE_PSEUDONYM_KEY` (32 characters or more, keep it
   secret) to keep them; they still change every day.
-
-## Watch a live airport in a notebook
-
-In Colab or Jupyter, two cells:
-
-```python
-!pip install -q "airque-stream[notebook] @ git+https://github.com/airque-org/airque-stream"
-```
-
-```python
-import airque_stream as aq
-aq.watch("EDDF")            # five minutes; minutes=None runs until you stop the cell
-```
-
-A map and a list of the aircraft, redrawn every few seconds. EDDF and EDDM are built in, with a
-sketch map of runways, rivers, motorways and towns. For another airport give its position,
-`aq.watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")`; it is drawn without a map
-unless you make one with `python scripts/make_basemap.py EGLL` in a clone. `trail_seconds` sets how
-much of each track stays (default 120, 0 for none). Keep the credit on the picture when you share
-it. Notebooks can save cell output; with adsb.fi data switch that off (Colab: Edit > Notebook
-settings > omit code cell output).
 
 ## Try it without Docker
 
@@ -239,8 +240,8 @@ records were accounted for took 16–19 s with the job already running.
   traffic is dropped; the rest gets a pseudonym that changes every day.
 - **Replay.** The same input gives the same output, so a problem can be reproduced.
 
-If you only want a few aircraft on a map, call an API directly. Kafka and Flink are not needed for
-one airport either: `stream_local` and `run_local` apply the same rules in one Python process.
+Kafka and Flink are not needed for one airport: the [one-call functions](#live-data-in-one-call),
+`stream_local` and `run_local` apply the same rules in one Python process.
 
 ## Quick start (Docker, synthetic sample)
 
@@ -285,6 +286,9 @@ identities: keep them local. A trace that cannot be read is skipped; `slice` cou
 `bad_traces` and warns.
 
 ## Without Docker or Kafka
+
+For live data use the [one-call functions](#live-data-in-one-call). With your own configuration file
+(from a clone):
 
 ```bash
 pip install -e ".[live]"   # pydantic, PyYAML, tzdata, httpx
@@ -370,6 +374,7 @@ observation after a gap, and dropping it would remove much of the ground track.
 ## Known limits
 
 - `position_jump` is proven by the synthetic sample only: the real hour has none.
+- The one-call functions have only had short runs. `forward` does not send a failed message again.
 - **Do not cancel the job before `verify` passes.** Kafka offsets are committed, so cancelling and
   submitting again loses the points still buffered.
 - An aircraft that never gets `end` or `flush` keeps its last points until its state expires (1 day),
@@ -428,7 +433,8 @@ adsb.lol once with three requests (180 s interval), both around EDDF; `live-veri
 the data was gone from Kafka about 10 minutes after each run ended. The same day `stream_local`,
 without Kafka, read adsb.fi once for 5 minutes: 60 requests, all answered 200, 411 records = 340
 states + 71 dropped, none of them late. These are single short runs, not evidence of stable
-long-term operation. Everything else is tested with hand-written responses and a
+long-term operation. On 2026-12-28 the one-call functions read adsb.lol around EDDF in runs of about
+a minute or less. Everything else is tested with hand-written responses and a
 made-up feed (`tests/e2e/live_fake.sh`).
 
 ```bash
@@ -453,7 +459,10 @@ or was more than 2 s ahead; it goes to the dead letter topic and is not drawn.
 | [adsb.fi](https://adsb.fi/) open data | personal, non-commercial use only; name adsb.fi and link to it | 5 s |
 | [adsb.lol](https://adsb.lol/) | ODbL 1.0; without `ADSBLOL_API_KEY`, 500 requests a day per address | 180 s |
 
-Their terms can change: read them before you run this. adsb.fi says nothing about storing its data.
+The intervals are those of the Kafka `live` command and `stream_local`; the one-call functions ask
+adsb.lol every 10 s. Commercial use of the adsb.lol API needs their
+[sponsorship](https://www.adsb.lol/sponsor). Their terms can change: read them before you run this.
+adsb.fi says nothing about storing its data.
 `live` refuses to start without your key or with topics that keep data too long. It stops on HTTP
 400, 401, 403, 404 or a redirect, and backs off on 429, 5xx and network errors.
 
