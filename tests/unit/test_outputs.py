@@ -5,7 +5,8 @@ import json
 import pytest
 from live_fixtures import CALLSIGN, HEX, REGISTRATION, Clock, Feed, aircraft
 
-from airque_stream import forward, save, show, snapshot
+from airque_stream import forward, save, show, snapshot, stream
+from airque_stream.adapters.live import SourceError
 
 
 def fake():
@@ -86,3 +87,32 @@ def test_an_empty_sky_is_an_empty_list_but_a_dead_source_is_an_error():
     assert snapshot(transport=Feed(clock, []), clock=clock, sleep=clock.sleep) == []
     with pytest.raises(RuntimeError, match="no usable answer"):
         snapshot(transport=Feed(clock, (500, {})), clock=clock, sleep=clock.sleep)
+
+
+REFUSED_CALLS = {
+    "show": lambda tmp, got, options: show(minutes=2, **options),
+    "snapshot": lambda tmp, got, options: snapshot(**options),
+    "save": lambda tmp, got, options: save(tmp / "states.jsonl", minutes=2, **options),
+    "forward": lambda tmp, got, options: forward(got.append, minutes=2, **options),
+    "stream": lambda tmp, got, options: list(stream(minutes=2, **options)),
+}
+
+
+@pytest.mark.parametrize("name", REFUSED_CALLS)
+def test_a_refusal_is_explained_once_on_stderr_and_still_raised(name, tmp_path, capsys):
+    clock, got = Clock(), []
+    feed = Feed(clock, [aircraft()], [aircraft(lon=8.51)], (403, {}))   # refused after some data
+    with pytest.raises(SourceError, match="^http 403$"):
+        REFUSED_CALLS[name](tmp_path, got, {"transport": feed, "clock": clock, "sleep": clock.sleep})
+    out, err = capsys.readouterr()
+    assert err.count("adsb.lol refused the request (http 403)") == 1 and "refused" not in out
+    written = "".join(path.read_text(encoding="utf-8") for path in tmp_path.iterdir())
+    assert "refused" not in written + str(got)
+    for private in (HEX, CALLSIGN, REGISTRATION, "api.adsb.lol", "secret response text"):
+        assert private not in out + err
+
+
+def test_the_printed_adsb_lol_terms_link_the_licence(capsys):
+    options = fake()[1]
+    list(stream(minutes=2, **options))
+    assert "https://opendatacommons.org/licenses/odbl/1-0/" in capsys.readouterr().err

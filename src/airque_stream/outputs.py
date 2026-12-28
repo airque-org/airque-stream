@@ -15,10 +15,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .schemas import StateV1
-from .viewer import COLUMNS, SOURCES, Board, airport_config, stream
+from .viewer import COLUMNS, LICENSE_URL, SOURCES, Board, airport_config, stream
 
 SHARABLE = ("adsb.lol",)
-LICENSE_URL = "https://opendatacommons.org/licenses/odbl/1-0/"
 NOTICE = ("Aircraft data: adsb.lol contributors (https://adsb.lol), Open Database License (ODbL) 1.0\n"
           f"{LICENSE_URL}\n"
           "Processed by airque-stream. If you share this data or a database made from it, keep this notice\n"

@@ -21,6 +21,7 @@ from .config import Airport, Circle, Config, Gap, Kafka, Rules, Source, Storage
 from .local import stream_local
 from .schemas import StateV1
 
+LICENSE_URL = "https://opendatacommons.org/licenses/odbl/1-0/"   # ODbL 1.0
 AIRPORTS = {"EDDF": Airport(icao="EDDF", timezone="Europe/Berlin",
                             ground=Circle(lat=50.0333, lon=8.5706, radius_m=5000),
                             air=Circle(lat=50.027615, lon=8.545555, radius_m=30_000)),
@@ -34,7 +35,8 @@ SOURCES = {
                 "terms": "Personal, non-commercial use only; do not store or redistribute it."},
     "adsb.lol": {"kind": "live-adsblol", "every": 10,
                  "credit": "Data: adsb.lol contributors (https://adsb.lol), ODbL 1.0",
-                 "terms": "Keep this credit on anything you share; a database made from it stays ODbL 1.0.\n"
+                 "terms": "Keep this credit on anything you share; a database made from it stays ODbL 1.0:\n"
+                          f"{LICENSE_URL}\n"
                           "Commercial use of the adsb.lol API needs their sponsorship (https://www.adsb.lol/sponsor).\n"
                           "Without ADSBLOL_API_KEY one address gets 500 requests a day."},
 }
@@ -102,6 +104,20 @@ def _start(cfg: Config, **options) -> Iterator[StateV1]:
             del os.environ[name]
 
 
+def _refusal(source: str, error: SourceError) -> str:
+    return (f"{source} refused the request ({error}). Shared addresses, as in Colab, can be limited: "
+            "try again later.")
+
+
+def _explained(states: Iterator[StateV1], source: str) -> Iterator[StateV1]:
+    """The states, with a refusal explained on stderr on its way to the caller."""
+    try:
+        yield from states
+    except SourceError as error:
+        print(_refusal(source, error), file=sys.stderr)
+        raise
+
+
 def stream(airport: str = "EDDF", minutes: float | None = None, *, source: str = "adsb.lol",
            every: float | None = None, lat: float | None = None, lon: float | None = None,
            timezone: str | None = None, radius_km: float = 30, on_status=None, transport=None,
@@ -121,7 +137,8 @@ def stream(airport: str = "EDDF", minutes: float | None = None, *, source: str =
     when it is final, so after the next request. The source's terms are printed to stderr. The default
     adsb.lol data is ODbL 1.0; adsb.fi allows personal, non-commercial use only, no storing or
     redistributing. Without AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ
-    between calls. A refusal by the source raises airque_stream.adapters.live.SourceError.
+    between calls. A refusal by the source is explained on stderr and raises
+    airque_stream.adapters.live.SourceError.
     """
     if fields is not None:
         unknown = [name for name in fields if name not in StateV1.model_fields]
@@ -129,8 +146,8 @@ def stream(airport: str = "EDDF", minutes: float | None = None, *, source: str =
             raise ValueError(f"fields is a list of different names out of: {', '.join(StateV1.model_fields)}")
         picked = namedtuple("Picked", fields)
     cfg = airport_config(airport, lat, lon, timezone, radius_km, source, every)
-    states = _start(cfg, on_status=on_status, transport=transport, clock=clock, sleep=sleep,
-                    max_seconds=None if minutes is None else minutes * 60)
+    states = _explained(_start(cfg, on_status=on_status, transport=transport, clock=clock, sleep=sleep,
+                               max_seconds=None if minutes is None else minutes * 60), source)
     print(f"{SOURCES[source]['credit']}. {SOURCES[source]['terms']}", file=sys.stderr)
     if fields is None:
         return states
@@ -377,8 +394,7 @@ def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None
         print("stopped")
         return
     except SourceError as error:
-        print(f"{source} refused the request ({error}). Shared addresses, as in Colab, can be limited: "
-              "try again later.")
+        print(_refusal(source, error))
         return
     draw(force=True)
     print(terms)   # the first one is gone once the cell output has been replaced
