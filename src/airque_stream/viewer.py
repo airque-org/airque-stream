@@ -5,10 +5,12 @@ The aircraft list holds what StateV1 holds, so there is no callsign and no regis
 """
 from __future__ import annotations
 
+import json
 import os
 import secrets
 import time
-from math import cos, radians
+from importlib.resources import files
+from math import atan2, cos, degrees, hypot, radians
 
 from .adapters.live import SourceError
 from .config import Airport, Circle, Config, Kafka, Rules, Source, Storage
@@ -17,11 +19,26 @@ from .schemas import StateV1
 
 AIRPORTS = {"EDDF": Airport(icao="EDDF", timezone="Europe/Berlin",
                             ground=Circle(lat=50.0333, lon=8.5706, radius_m=5000),
-                            air=Circle(lat=50.027615, lon=8.545555, radius_m=30_000))}
+                            air=Circle(lat=50.027615, lon=8.545555, radius_m=30_000)),
+            "EDDM": Airport(icao="EDDM", timezone="Europe/Berlin",
+                            ground=Circle(lat=48.353724, lon=11.786025, radius_m=5000),
+                            air=Circle(lat=48.353724, lon=11.786025, radius_m=30_000))}
 TERMS = ("Data: adsb.fi (https://adsb.fi). Personal, non-commercial use only; do not store or redistribute it.\n"
          "A notebook may save its output: in Colab, Edit > Notebook settings > omit code cell output.")
-REDRAW_S, KEEP_MS, TRAIL_POINTS = 5, 120_000, 60
-COLOURS = {"air": "#2a78d6", "ground": "#eb6834"}
+REDRAW_S, GONE_MS = 5, 60_000     # redraw at most this often; an aircraft this long unheard leaves
+COLOURS = {"air": "#c2255c", "ground": "#2b8a3e"}   # neither is near the blue of the rivers
+MARKER_SIZE = {"air": 19, "ground": 14}
+PAPER = "#ffffff"
+# layer of a basemap -> colour, width; drawn in this order
+LAYERS = {"river": ("#9cc3dd", 2.6), "motorway": ("#d3cfc4", 1.2), "taxiway": ("#b9b5aa", 0.6),
+          "runway": ("#55534d", 3.2)}
+SKETCH = (0.6, 120, 2)            # wobble of the basemap lines: scale, length, randomness
+# Half an aircraft seen from above, nose to the north; the other half mirrors it.
+_HALF = [(0, 10), (1.6, 8), (1.8, 2.8), (10, -1.6), (10, -4.2), (1.8, -1.8), (1.4, -6), (4.6, -8.4), (4.6, -10),
+         (0, -8.8)]
+PLANE = [(x / 10, y / 10) for x, y in _HALF + [(-x, y) for x, y in _HALF[-2:0:-1]] + [_HALF[0]]]
+# Where a number goes, in points from its aircraft: the first that no close neighbour has taken.
+NUMBER_AT = [(10, 6), (10, -14), (-20, 6), (-20, -14), (-4, 16), (-4, -24)]
 COLUMNS = ["#", "ID", "type", "class", "height m", "km/h", "heading", "climb m/s"]
 
 
@@ -46,24 +63,41 @@ def airport_config(airport: str, lat: float | None = None, lon: float | None = N
                   storage=Storage(parquet=False))
 
 
+def load_basemap(icao: str) -> dict | None:
+    """The sketch basemap that ships for this airport, or None (scripts/make_basemap.py makes them)."""
+    if not (len(icao) == 4 and icao.isalpha()):
+        return None
+    source = files("airque_stream") / "basemaps" / f"{icao}.json"
+    return json.loads(source.read_text(encoding="utf-8")) if source.is_file() else None
+
+
+def plane_marker(heading: float):
+    """The aircraft outline, turned to `heading` (degrees clockwise from north)."""
+    from matplotlib.path import Path
+    from matplotlib.transforms import Affine2D
+
+    return Path(PLANE, closed=True).transformed(Affine2D().rotate_deg(-heading))
+
+
 class Board:
     """What is on screen: recent trails, a number per aircraft, and the figure drawn from them."""
 
-    def __init__(self, airport: Airport):
+    def __init__(self, airport: Airport, trail_seconds: float = 120):
         self.airport, self.status = airport, "starting"
+        self.trail_ms, self.basemap = trail_seconds * 1000, load_basemap(airport.icao)
         self.trails: dict[str, list[StateV1]] = {}
         self.numbers: dict[str, int] = {}
 
     def add(self, state: StateV1) -> None:
-        trail = self.trails.setdefault(state.segment_id, [])
-        trail.append(state)
-        del trail[:-TRAIL_POINTS]
+        self.trails.setdefault(state.segment_id, []).append(state)
 
     def latest(self) -> list[StateV1]:
-        """The newest point of each aircraft seen lately, in number order. Older trails are forgotten."""
+        """The newest point of each aircraft seen lately, in number order. What is old is forgotten:
+        trail points past the trail length, and aircraft not heard of for GONE_MS."""
         if self.trails:
             newest = max(trail[-1].t_ms for trail in self.trails.values())
-            self.trails = {k: v for k, v in self.trails.items() if newest - v[-1].t_ms < KEEP_MS}
+            self.trails = {k: [p for p in v[:-1] if newest - p.t_ms <= self.trail_ms] + v[-1:]
+                           for k, v in self.trails.items() if newest - v[-1].t_ms < GONE_MS}
         found: dict[str, StateV1] = {}
         for trail in self.trails.values():
             last = trail[-1]
@@ -89,25 +123,90 @@ class Board:
                 height, text(speed, "{:.0f}"), text(state.heading_deg_true, "{:.0f}"),
                 text(state.vertical_rate_mps, "{:+.1f}")]
 
+    def heading(self, state: StateV1) -> float:
+        """The reported heading, else the direction of the last step, else north."""
+        if state.heading_deg_true is not None:
+            return state.heading_deg_true
+        trail = self.trails.get(state.segment_id, [])
+        if len(trail) < 2:
+            return 0
+        a, b = trail[-2], trail[-1]
+        return degrees(atan2((b.lon_deg - a.lon_deg) * cos(radians(b.lat_deg)), b.lat_deg - a.lat_deg)) % 360
+
+    def number_offsets(self, latest: list[StateV1]) -> list[tuple[int, int]]:
+        """Numbers of aircraft that are close together go to different sides."""
+        near, east = self.airport.air.radius_m * 0.05, cos(radians(self.airport.air.lat))
+        placed: list[tuple[StateV1, int]] = []
+        for state in latest:
+            taken = {slot for other, slot in placed
+                     if hypot((state.lon_deg - other.lon_deg) * 111_320 * east,
+                              (state.lat_deg - other.lat_deg) * 110_540) < near}
+            free = next((i for i in range(len(NUMBER_AT)) if i not in taken), 0)
+            placed.append((state, free))
+        return [NUMBER_AT[slot] for _, slot in placed]
+
+    def _draw_basemap(self, axes) -> None:
+        from matplotlib.collections import LineCollection
+
+        for name, (colour, width) in LAYERS.items():
+            lines = LineCollection(self.basemap["layers"][name], colors=colour, linewidths=width,
+                                   capstyle="round", zorder=1)
+            lines.set_sketch_params(*SKETCH)
+            axes.add_collection(lines)
+        (west, east_), (south, north) = axes.get_xlim(), axes.get_ylim()
+        written: list[tuple[float, float]] = []
+        for name, lon, lat in self.basemap["places"]:   # largest first
+            x, y = (lon - west) / (east_ - west), (lat - south) / (north - south)
+            if not (0.08 < x < 0.92 and 0.04 < y < 0.96):
+                continue
+            if any(abs(x - a) < 0.2 and abs(y - b) < 0.035 for a, b in written):
+                continue
+            written.append((x, y))
+            axes.text(lon, lat, name, fontsize=9, color="#8a877e", ha="center", zorder=2)
+        axes.text(0.99, 0.01, "Map " + self.basemap["attribution"], transform=axes.transAxes, fontsize=7,
+                  color="#6b6a63", ha="right", va="bottom", zorder=6)
+
+    def _draw_trails(self, axes) -> None:
+        from matplotlib.collections import LineCollection
+        from matplotlib.colors import to_rgb
+
+        if not self.trails or not self.trail_ms:
+            return
+        newest = max(trail[-1].t_ms for trail in self.trails.values())
+        pieces, colours = [], []
+        for trail in self.trails.values():
+            for a, b in zip(trail, trail[1:]):   # the older a piece, the fainter
+                age = min(1.0, (newest - b.t_ms) / self.trail_ms)
+                pieces.append([(a.lon_deg, a.lat_deg), (b.lon_deg, b.lat_deg)])
+                colours.append((*to_rgb(COLOURS[b.surface]), 0.75 - 0.65 * age))
+        axes.add_collection(LineCollection(pieces, colors=colours, linewidths=1.8, zorder=3))
+
     def figure(self):
         from matplotlib import pyplot as plt
 
         latest, centre = self.latest(), self.airport.air
-        figure, (axes, side) = plt.subplots(1, 2, figsize=(15, 8))
-        for trail in self.trails.values():
-            axes.plot([p.lon_deg for p in trail], [p.lat_deg for p in trail],
-                      color=COLOURS[trail[-1].surface], linewidth=1)
-        for state in latest:
-            where = state.lon_deg, state.lat_deg
-            axes.plot(*where, "o", color=COLOURS[state.surface], markersize=4)
-            axes.annotate(str(self.numbers[state.aircraft_id]), where, xytext=(4, 4),
-                          textcoords="offset points", fontsize=9)
-        axes.plot(centre.lon, centre.lat, "k+", markersize=12)
+        figure, (axes, side) = plt.subplots(1, 2, figsize=(16, 9), facecolor=PAPER,
+                                    gridspec_kw={"width_ratios": [1.35, 1]})
+        figure.subplots_adjust(left=0.01, right=0.99, top=0.93, bottom=0.02, wspace=0.03)
+        axes.set_facecolor(PAPER)
         east = cos(radians(centre.lat))
         half_lat = centre.radius_m * 1.06 / 110_540
         half_lon = centre.radius_m * 1.06 / (111_320 * east)
         axes.set(xlim=(centre.lon - half_lon, centre.lon + half_lon),
                  ylim=(centre.lat - half_lat, centre.lat + half_lat), aspect=1 / east)
+        if self.basemap:
+            self._draw_basemap(axes)
+            axes.set(xticks=[], yticks=[])
+        else:
+            axes.plot(centre.lon, centre.lat, "k+", markersize=12)
+        self._draw_trails(axes)
+        for state, offset in zip(latest, self.number_offsets(latest)):
+            where, colour = (state.lon_deg, state.lat_deg), COLOURS[state.surface]
+            axes.plot(*where, linestyle="", marker=plane_marker(self.heading(state)),
+                      markersize=MARKER_SIZE[state.surface], color=colour, markeredgecolor="white",
+                      markeredgewidth=0.6, zorder=4)
+            axes.annotate(str(self.numbers[state.aircraft_id]), where, xytext=offset, textcoords="offset points",
+                          fontsize=9, fontweight="bold", color=colour, zorder=5, annotation_clip=True)
         axes.set_title(f"{self.airport.icao} live | {len(latest)} aircraft | source: {self.status}\n"
                        "Data: adsb.fi (https://adsb.fi)")
         side.axis("off")
@@ -118,6 +217,10 @@ class Board:
                                colWidths=[0.06, 0.09, 0.09, 0.18, 0.19, 0.11, 0.12, 0.14])
             table.auto_set_font_size(False)
             table.set_fontsize(9)
+            for (row, column), cell in table.get_celld().items():
+                if row and column == 0:   # the number in the colour of its aircraft
+                    cell.get_text().set_color(COLOURS[latest[row - 1].surface])
+                    cell.get_text().set_fontweight("bold")
         else:
             side.text(0.5, 0.95, "waiting for aircraft...", ha="center", va="top")
         return figure
@@ -142,21 +245,26 @@ def _notebook_show():
 
 def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None = None,
           lon: float | None = None, timezone: str | None = None, radius_km: float = 30,
-          show=None, transport=None, clock=time.time, sleep=time.sleep) -> None:
+          trail_seconds: float = 120, show=None, transport=None, clock=time.time, sleep=time.sleep) -> None:
     """Show the airline aircraft around an airport, live, until `minutes` are over or you stop the cell.
 
-    watch("EDDF")
-    watch("EDDM", lat=48.3538, lon=11.7861, timezone="Europe/Berlin")
+    watch("EDDF")                    # EDDF and EDDM are built in, with a sketch basemap
+    watch("EDDM", radius_km=10)      # closer
+    watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")
+
+    `trail_seconds` is how much of each track stays on screen (0: none).
 
     The source is adsb.fi: personal, non-commercial use only. Nothing is written to disk. Without
     AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ between calls.
     `show` receives each figure (default: replace the notebook cell output).
     """
     cfg = airport_config(airport, lat, lon, timezone, radius_km)
+    if trail_seconds < 0:
+        raise ValueError("trail_seconds must not be negative")
     show = show or _notebook_show()   # fails here, before any request
     from matplotlib import pyplot as plt
 
-    board, drawn = Board(cfg.airport), None
+    board, drawn = Board(cfg.airport, trail_seconds), None
 
     def draw(force=False):
         nonlocal drawn

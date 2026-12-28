@@ -23,6 +23,12 @@ This repository contains no adsb.lol data files. The synthetic sample is invente
 `v2025.11.15-planes-readsb-prod-0`, adsb.lol contributors,
 <https://github.com/adsblol/globe_history_2025>, ODbL 1.0.
 
+## Maps
+
+`src/airque_stream/basemaps/*.json` are simplified from data **© OpenStreetMap contributors**,
+<https://www.openstreetmap.org/copyright>, under the Open Database License (ODbL) 1.0 (full text in
+`LICENSE-DATA`). They are made with `scripts/make_basemap.py`; the MIT licence does not cover them.
+
 ## Software used at run time (not redistributed here)
 
 Apache Kafka, Apache Flink and the Flink Kafka connector (Apache License 2.0).

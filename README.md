@@ -11,7 +11,7 @@ or in a single Python process.
 *One real hour, Frankfurt (EDDF), 2025-11-15 12:00–13:00 UTC, kept airline flights only. Lines are
 smoothed for display; the numbers come from the raw points. Data: adsb.lol contributors, ODbL 1.0.*
 
-An early release (v0.1.0) by one person. There is no evidence of stable long-term operation.
+An early release (v0.2.0) by one person. There is no evidence of stable long-term operation.
 
 ## Watch a live airport in a notebook
 
@@ -27,8 +27,11 @@ aq.watch("EDDF")            # five minutes; minutes=None runs until you stop the
 ```
 
 A map and a list of the aircraft, redrawn every few seconds, without callsigns or registrations.
-No key and no configuration: a pseudonym key is made for the call. EDDF is built in; for another
-airport give its position: `aq.watch("EDDM", lat=48.3538, lon=11.7861, timezone="Europe/Berlin")`.
+No key and no configuration: a pseudonym key is made for the call. EDDF and EDDM are built in, with
+a sketch map of runways, rivers, motorways and towns; `radius_km=10` zooms in and
+`trail_seconds` sets how much of each track stays (default 120). For another airport give its
+position, `aq.watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")`; it is drawn without
+a map unless you make one with `python scripts/make_basemap.py EGLL` in a clone.
 
 The data comes from [adsb.fi](https://adsb.fi/): personal, non-commercial use only, do not store or
 redistribute it. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
@@ -383,6 +386,7 @@ is lost: records not yet processed and the buffered points.
 - **adsb.lol data and anything derived from it:** ODbL 1.0, attribution and share-alike
   (`LICENSE-DATA`, `ATTRIBUTION.md`). No adsb.lol data files are in this repository; the two pictures
   in `docs/` are drawn from its data.
+- **Maps** in `src/airque_stream/basemaps/`: © OpenStreetMap contributors, ODbL 1.0.
 - **Other sources:** none are included. Some live feeds, adsb.fi among them, allow personal,
   non-commercial use only. The MIT licence on this code gives no right to any feed's data; check
   the provider's terms before you connect one.
