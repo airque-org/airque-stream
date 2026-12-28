@@ -11,7 +11,7 @@ or in a single Python process.
 *One real hour, Frankfurt (EDDF), 2025-11-15 12:00–13:00 UTC, kept airline flights only. Lines are
 smoothed for display; the numbers come from the raw points. Data: adsb.lol contributors, ODbL 1.0.*
 
-An early release (v0.1.0) by one person. There is no evidence of stable long-term operation.
+An early release (v0.2.0) by one person. There is no evidence of stable long-term operation.
 
 ## Watch a live airport in a notebook
 

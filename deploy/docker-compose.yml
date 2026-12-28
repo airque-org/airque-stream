@@ -9,7 +9,7 @@ x-flink: &flink
   build:
     context: ..
     dockerfile: deploy/Dockerfile.flink
-  image: airque-stream-flink:0.1.0
+  image: airque-stream-flink:0.2.0
   volumes:
     - checkpoints:/checkpoints
     - ../configs:/app/configs:ro
@@ -102,7 +102,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.app
-    image: airque-stream-app:0.1.0
+    image: airque-stream-app:0.2.0
     user: "${AIRQUE_UID:-10001}:${AIRQUE_GID:-10001}"   # see deploy/out_dir.sh
     depends_on:
       submit: {condition: service_completed_successfully}
