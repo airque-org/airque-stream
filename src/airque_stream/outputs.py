@@ -23,7 +23,9 @@ BATCH = 100          # forward(): at most this many states in one send
 TIMEOUT_S = 10
 
 
-def _check(source: str) -> None:
+def _check(source: str, options: dict) -> None:
+    if "fields" in options:
+        raise ValueError("fields is an option of stream() only")
     if source not in SHARABLE:
         allowed = ", ".join(SHARABLE)
         why = f": {SOURCES[source]['terms']}" if source in SOURCES else ""
@@ -40,7 +42,7 @@ def save(path: str | Path, airport: str = "EDDF", minutes: float | None = 5, *,
     The name ends in .csv or .jsonl. The licence notice goes into `<file>.LICENSE.txt` next to it;
     keep the two together. `options` are those of stream() (every, radius_km, lat, lon, timezone).
     """
-    _check(source)
+    _check(source, options)
     path = Path(path)
     kind = path.suffix.lower()
     if kind not in (".csv", ".jsonl"):
@@ -93,7 +95,7 @@ def forward(to: str | Callable[[dict], None], airport: str = "EDDF", minutes: fl
     sent about once per request to the source. `headers` go with each POST (for a token). A message
     that fails is reported and dropped, not sent again. Returns {"sent": n, "failed": n} in states.
     """
-    _check(source)
+    _check(source, options)
     if isinstance(to, str) and not to.startswith(("http://", "https://")):
         raise ValueError("give an http:// or https:// address, or a function")
     send = _poster(to, headers) if isinstance(to, str) else to

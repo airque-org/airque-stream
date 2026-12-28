@@ -15,7 +15,7 @@ An early release (v0.4.0) by one person. There is no evidence of stable long-ter
 
 ## Use the live data in your own program
 
-Three calls, all with `source="adsb.lol"` data, whose licence (ODbL 1.0) allows storing and passing on:
+All use adsb.lol data by default, whose licence (ODbL 1.0) allows storing and passing on:
 
 ```python
 import airque_stream as aq
@@ -32,8 +32,11 @@ reported and dropped. Both refuse adsb.fi. For anything else, take the states on
 # pip install "airque-stream[live] @ git+https://github.com/airque-org/airque-stream"
 import airque_stream as aq
 
-for s in aq.stream("EDDF", source="adsb.lol", every=30):
-    print(s.model_dump(mode="json"))     # store it, or send it on to your application
+for s in aq.stream("EDDF", every=30):
+    print(s.model_dump(mode="json"))     # every field
+
+for kind, speed, lat, lon in aq.stream("EDDF", fields=["type_code", "ground_speed_mps", "lat_deg", "lon_deg"]):
+    print(kind, speed, lat, lon)         # only what you asked for, in your variables
 ```
 
 `source`, `every`, `radius_km`, `minutes` (default: until you stop it) and the airport options are
@@ -64,16 +67,16 @@ a map unless you make one with `python scripts/make_basemap.py EGLL` in a clone.
 
 | option | default | meaning |
 |---|---|---|
-| `source` | `"adsb.fi"` | `"adsb.fi"` or `"adsb.lol"` |
-| `every` | 5 s / 10 s | seconds between requests (at least 2 / 10) |
+| `source` | `"adsb.lol"` | `"adsb.lol"` or `"adsb.fi"` |
+| `every` | 10 s / 5 s | seconds between requests (at least 10 / 2) |
 | `radius_km` | 30 | how far around the airport, at most 460 |
 | `trail_seconds` | 120 | how much of each track stays; 0 for none |
 | `minutes` | 5 | how long; `None` until you stop the cell |
 
-By default the data comes from [adsb.fi](https://adsb.fi/): personal, non-commercial use only, do not
-store or redistribute it. With `source="adsb.lol"` it comes from [adsb.lol](https://adsb.lol/) under
-ODbL 1.0: keep the credit on the picture when you share it. Without `ADSBLOL_API_KEY` one address
-gets 500 requests a day, about 80 minutes at 10 s. Read the source's current terms. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
+By default the data comes from [adsb.lol](https://adsb.lol/) under ODbL 1.0: keep the credit on the
+picture when you share it. Without `ADSBLOL_API_KEY` one address gets 500 requests a day, about 80
+minutes at 10 s. With `source="adsb.fi"` it comes from [adsb.fi](https://adsb.fi/): personal,
+non-commercial use only, do not store or redistribute it. Read the source's current terms. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
 settings > omit code cell output). Addresses shared by many users, as in Colab, may be refused.
 
 ## Try it without Docker

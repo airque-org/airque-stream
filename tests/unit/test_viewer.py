@@ -36,7 +36,7 @@ def test_the_list_shows_the_aircraft_without_its_identity(monkeypatch, capsys):
     everything = str(shown) + capsys.readouterr().out
     for identity in (HEX, CALLSIGN, REGISTRATION):
         assert identity not in everything
-    assert "non-commercial" in everything
+    assert "ODbL" in everything and "adsb.fi" not in everything
     assert KEY_NAME not in os.environ   # the key made for this call does not stay behind
     assert len(feed.calls) > 1
 
@@ -88,7 +88,7 @@ def test_options_are_checked_and_shape_the_configuration():
         ("live-adsblol", 180, 450_000)
     quick = viewer.airport_config("EDDF")
     assert (quick.source.poll_interval_s, quick.rules.max_gap_ms.air, quick.source.stale_after_ms) == \
-        (5, 20_000, 30_000)
+        (10, 25_000, 30_000)
     for wrong in ({"source": "opensky"}, {"every": 1}, {"source": "adsb.lol", "every": 5},
                   {"radius_km": 0}, {"radius_km": 1000}):
         with pytest.raises(ValueError):
@@ -106,6 +106,21 @@ def test_stream_gives_states_and_leaves_no_key(monkeypatch, capsys):
     for identity in (HEX, CALLSIGN, REGISTRATION):
         assert identity not in str([s.model_dump() for s in got])
     assert KEY_NAME not in os.environ
+
+
+def test_stream_hands_out_just_the_chosen_fields(monkeypatch):
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    clock = Clock()
+    feed = Feed(clock, *[[aircraft(lon=8.50 + n * 0.002)] for n in range(10)])
+    options = {"transport": feed, "clock": clock, "sleep": clock.sleep}
+    got = list(stream("EDDF", 2, every=30, fields=["type_code", "lat_deg"], **options))
+    kind, lat = got[0]
+    assert kind == "A320" == got[0].type_code and list(got[0]._asdict()) == ["type_code", "lat_deg"] and lat > 0
+    asked = len(feed.calls)
+    for wrong in (["speed"], "type_code", [], ["lat_deg", "lat_deg"]):
+        with pytest.raises(ValueError, match="ground_speed_mps"):
+            stream("EDDF", fields=wrong, **options)
+    assert len(feed.calls) == asked
 
 
 def states(*points):

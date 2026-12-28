@@ -11,7 +11,8 @@ import os
 import secrets
 import sys
 import time
-from collections.abc import Iterator
+from collections import namedtuple
+from collections.abc import Iterator, Sequence
 from importlib.resources import files
 from math import atan2, cos, degrees, hypot, radians
 
@@ -55,7 +56,7 @@ COLUMNS = ["#", "ID", "type", "class", "height m", "km/h", "heading", "climb m/s
 
 
 def airport_config(airport: str, lat: float | None = None, lon: float | None = None,
-                   timezone: str | None = None, radius_km: float = 30, source: str = "adsb.fi",
+                   timezone: str | None = None, radius_km: float = 30, source: str = "adsb.lol",
                    every: float | None = None) -> Config:
     """The live configuration of one airport. Built-in airports need no position."""
     if source not in SOURCES:
@@ -100,26 +101,39 @@ def _start(cfg: Config, **options) -> Iterator[StateV1]:
             del os.environ[name]
 
 
-def stream(airport: str = "EDDF", minutes: float | None = None, *, source: str = "adsb.fi",
+def stream(airport: str = "EDDF", minutes: float | None = None, *, source: str = "adsb.lol",
            every: float | None = None, lat: float | None = None, lon: float | None = None,
            timezone: str | None = None, radius_km: float = 30, on_status=None, transport=None,
-           clock=time.time, sleep=time.sleep) -> Iterator[StateV1]:
+           clock=time.time, sleep=time.sleep, fields: Sequence[str] | None = None) -> Iterator:
     """Cleaned live states of the airline aircraft around an airport, one by one, for your own program.
 
-    for s in stream("EDDF", source="adsb.lol", every=30):
+    for s in stream("EDDF", every=30):
         send(s.model_dump(mode="json"))
 
+    for kind, speed in stream("EDDF", fields=["type_code", "ground_speed_mps"]):
+        print(kind, speed)
+
+    Without `fields` each item is a StateV1. With `fields` it is a named tuple of just those, in your
+    order: unpack it into your own variables, or read `item.type_code`, or take `item._asdict()`.
+
     The options mean what they mean in watch(); `minutes=None` runs until you stop it. A state arrives
-    when it is final, so after the next request. The source's terms are printed to stderr: adsb.fi
-    allows personal, non-commercial use only, no storing or redistributing; for that use adsb.lol
-    (ODbL 1.0). Without AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ
+    when it is final, so after the next request. The source's terms are printed to stderr. The default
+    adsb.lol data is ODbL 1.0; adsb.fi allows personal, non-commercial use only, no storing or
+    redistributing. Without AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ
     between calls. A refusal by the source raises airque_stream.adapters.live.SourceError.
     """
+    if fields is not None:
+        unknown = [name for name in fields if name not in StateV1.model_fields]
+        if isinstance(fields, str) or not fields or unknown or len(set(fields)) != len(fields):
+            raise ValueError(f"fields is a list of different names out of: {', '.join(StateV1.model_fields)}")
+        picked = namedtuple("Picked", fields)
     cfg = airport_config(airport, lat, lon, timezone, radius_km, source, every)
     states = _start(cfg, on_status=on_status, transport=transport, clock=clock, sleep=sleep,
                     max_seconds=None if minutes is None else minutes * 60)
     print(f"{SOURCES[source]['credit']}. {SOURCES[source]['terms']}", file=sys.stderr)
-    return states
+    if fields is None:
+        return states
+    return (picked(*(getattr(state, name) for name in fields)) for state in states)
 
 
 def load_basemap(icao: str) -> dict | None:
@@ -141,7 +155,7 @@ def plane_marker(heading: float):
 class Board:
     """What is on screen: recent trails, a number per aircraft, and the figure drawn from them."""
 
-    def __init__(self, airport: Airport, trail_seconds: float = 120, source: str = "adsb.fi",
+    def __init__(self, airport: Airport, trail_seconds: float = 120, source: str = "adsb.lol",
                  gone_ms: int = GONE_MS):
         self.airport, self.status = airport, "starting"
         self.credit, self.gone_ms = SOURCES[source]["credit"], gone_ms
@@ -306,21 +320,21 @@ def _notebook_show():
 
 def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None = None,
           lon: float | None = None, timezone: str | None = None, radius_km: float = 30,
-          trail_seconds: float = 120, source: str = "adsb.fi", every: float | None = None, show=None, transport=None, clock=time.time, sleep=time.sleep) -> None:
+          trail_seconds: float = 120, source: str = "adsb.lol", every: float | None = None, show=None, transport=None, clock=time.time, sleep=time.sleep) -> None:
     """Show the airline aircraft around an airport, live, until `minutes` are over or you stop the cell.
 
     watch("EDDF")                    # EDDF and EDDM are built in, with a sketch basemap
     watch("EDDM", radius_km=10)      # closer
     watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")
 
-    watch("EDDF", source="adsb.lol") # ODbL data instead of adsb.fi
+    watch("EDDF", source="adsb.fi")  # personal, non-commercial use only
     watch("EDDF", every=15)          # seconds between requests
 
     `radius_km` is how far around the airport to look (at most 460).
     `trail_seconds` is how much of each track stays on screen (0: none).
-    `source` is "adsb.fi" (personal, non-commercial use only) or "adsb.lol" (ODbL 1.0; 500 requests a
-    day without ADSBLOL_API_KEY). `every` defaults to 5 s for adsb.fi (at least 2) and 10 s for
-    adsb.lol (at least 10).
+    `source` is "adsb.lol" (default: ODbL 1.0; 500 requests a day without ADSBLOL_API_KEY) or
+    "adsb.fi" (personal, non-commercial use only). `every` defaults to 10 s for adsb.lol (at least 10)
+    and 5 s for adsb.fi (at least 2).
 
     Nothing is written to disk. Without
     AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ between calls.
