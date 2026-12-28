@@ -28,7 +28,7 @@ TERMS = ("Data: adsb.fi (https://adsb.fi). Personal, non-commercial use only; do
 REDRAW_S, GONE_MS = 5, 60_000     # redraw at most this often; an aircraft this long unheard leaves
 COLOURS = {"air": "#c2255c", "ground": "#2b8a3e"}   # neither is near the blue of the rivers
 MARKER_SIZE = {"air": 19, "ground": 14}
-PAPER = "#fcfbf7"
+PAPER = "#ffffff"
 # layer of a basemap -> colour, width; drawn in this order
 LAYERS = {"river": ("#9cc3dd", 2.6), "motorway": ("#d3cfc4", 1.2), "taxiway": ("#b9b5aa", 0.6),
           "runway": ("#55534d", 3.2)}
