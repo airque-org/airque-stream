@@ -16,6 +16,7 @@ kafka = ["confluent-kafka"]
 parquet = ["pyarrow"]
 live = ["httpx"]
 plot = ["matplotlib"]
+notebook = ["httpx", "matplotlib", "ipython"]
 dev = ["pytest", "ruff==0.17.8"]
 
 [project.scripts]

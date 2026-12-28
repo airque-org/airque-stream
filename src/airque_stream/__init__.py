@@ -8,5 +8,6 @@ from .local import stream_local
 from .rules.pipeline import run_local
 from .rules.privacy import exclusion_reason
 from .schemas import StateV1
+from .viewer import watch
 
-__all__ = ["load_config", "run_local", "StateV1", "exclusion_reason", "StateConsumer", "stream_local"]
+__all__ = ["load_config", "run_local", "StateV1", "exclusion_reason", "StateConsumer", "stream_local", "watch"]

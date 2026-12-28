@@ -13,6 +13,27 @@ smoothed for display; the numbers come from the raw points. Data: adsb.lol contr
 
 An early release (v0.1.0) by one person. There is no evidence of stable long-term operation.
 
+## Watch a live airport in a notebook
+
+In Colab or Jupyter, two cells:
+
+```python
+!pip install -q "airque-stream[notebook] @ git+https://github.com/airque-org/airque-stream"
+```
+
+```python
+import airque_stream as aq
+aq.watch("EDDF")            # five minutes; minutes=None runs until you stop the cell
+```
+
+A map and a list of the aircraft, redrawn every few seconds, without callsigns or registrations.
+No key and no configuration: a pseudonym key is made for the call. EDDF is built in; for another
+airport give its position: `aq.watch("EDDM", lat=48.3538, lon=11.7861, timezone="Europe/Berlin")`.
+
+The data comes from [adsb.fi](https://adsb.fi/): personal, non-commercial use only, do not store or
+redistribute it. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
+settings > omit code cell output). Addresses shared by many users, as in Colab, may be refused.
+
 ## Try it without Docker
 
 No key, and no network after the install. Python 3.10 or newer:
@@ -214,8 +235,8 @@ with StateConsumer("localhost:29092", airport="EDDF") as stream:
         print(state.aircraft_id, state.lon_deg, state.lat_deg, state.t_ms)
 ```
 
-The stable names are `load_config`, `run_local`, `stream_local`, `StateV1`, `exclusion_reason` and
-`StateConsumer`. For non-Python consumers, `schemas/state.v1.schema.json` describes the output and
+The stable names are `load_config`, `run_local`, `stream_local`, `watch`, `StateV1`, `exclusion_reason`
+and `StateConsumer`. For non-Python consumers, `schemas/state.v1.schema.json` describes the output and
 `schemas/source_status.v1.schema.json` the status topic.
 
 ## How it works
