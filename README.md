@@ -11,7 +11,7 @@ or in a single Python process.
 *One real hour, Frankfurt (EDDF), 2025-11-15 12:00–13:00 UTC, kept airline flights only. Lines are
 smoothed for display; the numbers come from the raw points. Data: adsb.lol contributors, ODbL 1.0.*
 
-An early release (v0.2.0) by one person. There is no evidence of stable long-term operation.
+An early release (v0.3.0) by one person. There is no evidence of stable long-term operation.
 
 ## Watch a live airport in a notebook
 
@@ -28,13 +28,22 @@ aq.watch("EDDF")            # five minutes; minutes=None runs until you stop the
 
 A map and a list of the aircraft, redrawn every few seconds, without callsigns or registrations.
 No key and no configuration: a pseudonym key is made for the call. EDDF and EDDM are built in, with
-a sketch map of runways, rivers, motorways and towns; `radius_km=10` zooms in and
-`trail_seconds` sets how much of each track stays (default 120). For another airport give its
+a sketch map of runways, rivers, motorways and towns. For another airport give its
 position, `aq.watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")`; it is drawn without
 a map unless you make one with `python scripts/make_basemap.py EGLL` in a clone.
 
-The data comes from [adsb.fi](https://adsb.fi/): personal, non-commercial use only, do not store or
-redistribute it. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
+| option | default | meaning |
+|---|---|---|
+| `source` | `"adsb.fi"` | `"adsb.fi"` or `"adsb.lol"` |
+| `every` | 5 s / 10 s | seconds between requests (at least 2 / 10) |
+| `radius_km` | 30 | how far around the airport, at most 460 |
+| `trail_seconds` | 120 | how much of each track stays; 0 for none |
+| `minutes` | 5 | how long; `None` until you stop the cell |
+
+By default the data comes from [adsb.fi](https://adsb.fi/): personal, non-commercial use only, do not
+store or redistribute it. With `source="adsb.lol"` it comes from [adsb.lol](https://adsb.lol/) under
+ODbL 1.0: keep the credit on the picture when you share it. Without `ADSBLOL_API_KEY` one address
+gets 500 requests a day, about 80 minutes at 10 s. Read the source's current terms. Notebooks can save cell output, so switch that off (Colab: Edit > Notebook
 settings > omit code cell output). Addresses shared by many users, as in Colab, may be refused.
 
 ## Try it without Docker

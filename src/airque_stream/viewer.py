@@ -12,8 +12,8 @@ import time
 from importlib.resources import files
 from math import atan2, cos, degrees, hypot, radians
 
-from .adapters.live import SourceError
-from .config import Airport, Circle, Config, Kafka, Rules, Source, Storage
+from .adapters.live import PROVIDERS, SourceError
+from .config import Airport, Circle, Config, Gap, Kafka, Rules, Source, Storage
 from .local import stream_local
 from .schemas import StateV1
 
@@ -23,8 +23,17 @@ AIRPORTS = {"EDDF": Airport(icao="EDDF", timezone="Europe/Berlin",
             "EDDM": Airport(icao="EDDM", timezone="Europe/Berlin",
                             ground=Circle(lat=48.353724, lon=11.786025, radius_m=5000),
                             air=Circle(lat=48.353724, lon=11.786025, radius_m=30_000))}
-TERMS = ("Data: adsb.fi (https://adsb.fi). Personal, non-commercial use only; do not store or redistribute it.\n"
-         "A notebook may save its output: in Colab, Edit > Notebook settings > omit code cell output.")
+NOTEBOOK = "A notebook may save its output: in Colab, Edit > Notebook settings > omit code cell output."
+# what watch() says and does for each source; `every` is its default seconds between requests
+SOURCES = {
+    "adsb.fi": {"kind": "live-adsbfi", "every": 5, "credit": "Data: adsb.fi (https://adsb.fi)",
+                "terms": "Personal, non-commercial use only; do not store or redistribute it."},
+    "adsb.lol": {"kind": "live-adsblol", "every": 10,
+                 "credit": "Data: adsb.lol contributors (https://adsb.lol), ODbL 1.0",
+                 "terms": "Keep this credit on anything you share; a database made from it stays ODbL 1.0.\n"
+                          "Without ADSBLOL_API_KEY one address gets 500 requests a day."},
+}
+MAX_RADIUS_KM = 460               # the feeds answer for 250 nautical miles at most
 REDRAW_S, GONE_MS = 5, 60_000     # redraw at most this often; an aircraft this long unheard leaves
 COLOURS = {"air": "#c2255c", "ground": "#2b8a3e"}   # neither is near the blue of the rivers
 MARKER_SIZE = {"air": 19, "ground": 14}
@@ -43,8 +52,17 @@ COLUMNS = ["#", "ID", "type", "class", "height m", "km/h", "heading", "climb m/s
 
 
 def airport_config(airport: str, lat: float | None = None, lon: float | None = None,
-                   timezone: str | None = None, radius_km: float = 30) -> Config:
-    """The live adsb.fi configuration of one airport. Built-in airports need no position."""
+                   timezone: str | None = None, radius_km: float = 30, source: str = "adsb.fi",
+                   every: float | None = None) -> Config:
+    """The live configuration of one airport. Built-in airports need no position."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {', '.join(SOURCES)}")
+    kind = SOURCES[source]["kind"]
+    every = SOURCES[source]["every"] if every is None else every
+    if every < PROVIDERS[kind].min_interval_s:
+        raise ValueError(f"every must be at least {PROVIDERS[kind].min_interval_s} seconds for {source}")
+    if not 0 < radius_km <= MAX_RADIUS_KM:
+        raise ValueError(f"radius_km must be above 0 and at most {MAX_RADIUS_KM}")
     icao = airport.upper()
     given = [value is not None for value in (lat, lon, timezone)]
     if any(given):
@@ -58,8 +76,11 @@ def airport_config(airport: str, lat: float | None = None, lon: float | None = N
                                                        radius_m=radius_km * 1000)})
     else:
         raise ValueError(f"{icao} is not built in ({', '.join(AIRPORTS)}): give lat, lon and timezone")
-    return Config(config_version=1, airport=where, source=Source(kind="live-adsbfi", poll_interval_s=5),
-                  rules=Rules(max_disorder_ms=2000), kafka=Kafka(topic_prefix="live"),
+    wait_ms = round(every * 2500)   # slow polling: one missed answer must not cut a track or look stale
+    gap = Gap(ground=max(Gap().ground, wait_ms), air=max(Gap().air, wait_ms))
+    return Config(config_version=1, airport=where,
+                  source=Source(kind=kind, poll_interval_s=every, stale_after_ms=max(30_000, wait_ms)),
+                  rules=Rules(max_disorder_ms=2000, max_gap_ms=gap), kafka=Kafka(topic_prefix="live"),
                   storage=Storage(parquet=False))
 
 
@@ -82,8 +103,10 @@ def plane_marker(heading: float):
 class Board:
     """What is on screen: recent trails, a number per aircraft, and the figure drawn from them."""
 
-    def __init__(self, airport: Airport, trail_seconds: float = 120):
+    def __init__(self, airport: Airport, trail_seconds: float = 120, source: str = "adsb.fi",
+                 gone_ms: int = GONE_MS):
         self.airport, self.status = airport, "starting"
+        self.credit, self.gone_ms = SOURCES[source]["credit"], gone_ms
         self.trail_ms, self.basemap = trail_seconds * 1000, load_basemap(airport.icao)
         self.trails: dict[str, list[StateV1]] = {}
         self.numbers: dict[str, int] = {}
@@ -93,11 +116,11 @@ class Board:
 
     def latest(self) -> list[StateV1]:
         """The newest point of each aircraft seen lately, in number order. What is old is forgotten:
-        trail points past the trail length, and aircraft not heard of for GONE_MS."""
+        trail points past the trail length, and aircraft not heard of for gone_ms."""
         if self.trails:
             newest = max(trail[-1].t_ms for trail in self.trails.values())
             self.trails = {k: [p for p in v[:-1] if newest - p.t_ms <= self.trail_ms] + v[-1:]
-                           for k, v in self.trails.items() if newest - v[-1].t_ms < GONE_MS}
+                           for k, v in self.trails.items() if newest - v[-1].t_ms < self.gone_ms}
         found: dict[str, StateV1] = {}
         for trail in self.trails.values():
             last = trail[-1]
@@ -208,7 +231,7 @@ class Board:
             axes.annotate(str(self.numbers[state.aircraft_id]), where, xytext=offset, textcoords="offset points",
                           fontsize=9, fontweight="bold", color=colour, zorder=5, annotation_clip=True)
         axes.set_title(f"{self.airport.icao} live | {len(latest)} aircraft | source: {self.status}\n"
-                       "Data: adsb.fi (https://adsb.fi)")
+                       f"{self.credit}")
         side.axis("off")
         if latest:
             tall = min(1.0, 0.045 * (len(latest) + 1))
@@ -245,26 +268,35 @@ def _notebook_show():
 
 def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None = None,
           lon: float | None = None, timezone: str | None = None, radius_km: float = 30,
-          trail_seconds: float = 120, show=None, transport=None, clock=time.time, sleep=time.sleep) -> None:
+          trail_seconds: float = 120, source: str = "adsb.fi", every: float | None = None, show=None, transport=None, clock=time.time, sleep=time.sleep) -> None:
     """Show the airline aircraft around an airport, live, until `minutes` are over or you stop the cell.
 
     watch("EDDF")                    # EDDF and EDDM are built in, with a sketch basemap
     watch("EDDM", radius_km=10)      # closer
     watch("EGLL", lat=51.4706, lon=-0.4619, timezone="Europe/London")
 
-    `trail_seconds` is how much of each track stays on screen (0: none).
+    watch("EDDF", source="adsb.lol") # ODbL data instead of adsb.fi
+    watch("EDDF", every=15)          # seconds between requests
 
-    The source is adsb.fi: personal, non-commercial use only. Nothing is written to disk. Without
+    `radius_km` is how far around the airport to look (at most 460).
+    `trail_seconds` is how much of each track stays on screen (0: none).
+    `source` is "adsb.fi" (personal, non-commercial use only) or "adsb.lol" (ODbL 1.0; 500 requests a
+    day without ADSBLOL_API_KEY). `every` defaults to 5 s for adsb.fi (at least 2) and 10 s for
+    adsb.lol (at least 10).
+
+    Nothing is written to disk. Without
     AIRQUE_PSEUDONYM_KEY a key is made for this call, so aircraft IDs differ between calls.
     `show` receives each figure (default: replace the notebook cell output).
     """
-    cfg = airport_config(airport, lat, lon, timezone, radius_km)
+    cfg = airport_config(airport, lat, lon, timezone, radius_km, source, every)
     if trail_seconds < 0:
         raise ValueError("trail_seconds must not be negative")
     show = show or _notebook_show()   # fails here, before any request
     from matplotlib import pyplot as plt
 
-    board, drawn = Board(cfg.airport, trail_seconds), None
+    wait_ms = round(cfg.source.poll_interval_s * 2500)
+    board, drawn = Board(cfg.airport, trail_seconds, source, max(GONE_MS, wait_ms)), None
+    terms = f"{SOURCES[source]['credit']}. {SOURCES[source]['terms']}\n{NOTEBOOK}"
 
     def draw(force=False):
         nonlocal drawn
@@ -290,7 +322,7 @@ def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None
         if made:
             del os.environ[name]
 
-    print(TERMS)
+    print(terms)
     draw(force=True)
     try:
         for state in states:
@@ -300,8 +332,8 @@ def watch(airport: str = "EDDF", minutes: float | None = 5, *, lat: float | None
         print("stopped")
         return
     except SourceError as error:
-        print(f"adsb.fi refused the request ({error}). Shared addresses, as in Colab, can be limited: "
+        print(f"{source} refused the request ({error}). Shared addresses, as in Colab, can be limited: "
               "try again later.")
         return
     draw(force=True)
-    print(TERMS)   # the first one is gone once the cell output has been replaced
+    print(terms)   # the first one is gone once the cell output has been replaced
