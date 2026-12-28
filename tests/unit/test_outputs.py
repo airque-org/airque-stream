@@ -32,7 +32,7 @@ def test_forward_sends_every_state_with_its_licence():
     got = []
     counts = forward(got.append, minutes=2, **fake()[1])
     assert counts["failed"] == 0 and counts["sent"] == sum(len(m["states"]) for m in got) > 0
-    assert all(m["license"] == "ODbL-1.0" and "adsb.lol" in m["attribution"] for m in got)
+    assert all(m["license"] == "ODbL-1.0" and m["license_url"].endswith("/odbl/1-0/") and "adsb.lol" in m["attribution"] for m in got)
 
 
 def test_a_failing_receiver_is_reported_without_its_address(capsys):
