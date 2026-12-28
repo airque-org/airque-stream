@@ -1,5 +1,6 @@
 """watch() on the hand-written fake feed: no network, no notebook (skipped without matplotlib)."""
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -55,11 +56,44 @@ def test_a_refusal_is_explained_not_raised(monkeypatch, capsys):
 
 def test_other_airports_need_a_position():
     with pytest.raises(ValueError, match="not built in"):
-        viewer.airport_config("EDDM")
+        viewer.airport_config("EGLL")
     with pytest.raises(ValueError, match="together"):
-        viewer.airport_config("EDDM", lat=48.35)
-    cfg = viewer.airport_config("eddm", 48.3538, 11.7861, "Europe/Berlin", radius_km=50)
-    assert (cfg.airport.icao, cfg.airport.air.radius_m, cfg.storage.parquet) == ("EDDM", 50_000, False)
+        viewer.airport_config("EGLL", lat=51.47)
+    cfg = viewer.airport_config("egll", 51.4706, -0.4619, "Europe/London", radius_km=50)
+    assert (cfg.airport.icao, cfg.airport.air.radius_m, cfg.storage.parquet) == ("EGLL", 50_000, False)
+    assert viewer.airport_config("eddm").airport.icao == "EDDM"
+
+
+@pytest.mark.parametrize("icao", sorted(viewer.AIRPORTS))
+def test_every_built_in_airport_has_a_basemap_with_its_credit(icao):
+    found = viewer.load_basemap(icao)
+    assert "OpenStreetMap" in found["attribution"] and found["places"]
+    assert all(found["layers"][name] for name in viewer.LAYERS)
+    assert viewer.load_basemap("ZZZZ") is None and viewer.load_basemap("../x") is None
+
+
+def states(*points):
+    """(seconds, lon, aircraft, heading) -> the StateV1 fields the drawing reads."""
+    return [SimpleNamespace(t_ms=t * 1000, lon_deg=lon, lat_deg=50.03, segment_id=f"{who}-S0", aircraft_id=who,
+                            surface="air", heading_deg_true=heading) for t, lon, who, heading in points]
+
+
+def test_old_trail_points_and_silent_aircraft_leave():
+    board = viewer.Board(viewer.AIRPORTS["EDDF"], trail_seconds=60)
+    for state in states((0, 8.50, "a", 90), (0, 8.60, "b", 90), (100, 8.51, "a", 90), (150, 8.52, "a", 90)):
+        board.add(state)
+    assert [s.aircraft_id for s in board.latest()] == ["a"]
+    assert [p.t_ms for p in board.trails["a-S0"]] == [100_000, 150_000]
+
+
+def test_the_outline_turns_with_the_heading_and_close_numbers_part():
+    nose = viewer.plane_marker(90).vertices[0]
+    assert nose[0] == pytest.approx(1) and nose[1] == pytest.approx(0, abs=1e-9)
+    board = viewer.Board(viewer.AIRPORTS["EDDF"])
+    close = states((0, 8.5000, "a", None), (0, 8.5001, "b", None), (0, 8.70, "c", None))
+    first, second, third = board.number_offsets(close)
+    assert first != second and third == first
+    assert board.heading(close[0]) == 0
 
 
 def test_outside_a_notebook_it_fails_before_any_request():
