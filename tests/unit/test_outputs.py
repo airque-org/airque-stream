@@ -5,7 +5,7 @@ import json
 import pytest
 from live_fixtures import CALLSIGN, HEX, REGISTRATION, Clock, Feed, aircraft
 
-from airque_stream import forward, save, show
+from airque_stream import forward, save, show, snapshot
 
 
 def fake():
@@ -69,3 +69,20 @@ def test_show_prints_a_readable_table_of_the_chosen_columns(capsys):
     with pytest.raises(ValueError, match="type"):
         show(fields=["colour"], **options)
     assert not feed.calls
+
+
+def test_snapshot_returns_one_readable_item_per_aircraft():
+    options = fake()[1]
+    options.pop("every")
+    planes = snapshot("EDDF", **options)
+    assert len(planes) == 1 and planes[0].type == "A320" and planes[0].height_reference == "GPS"
+    assert planes[0].speed_kmh > 0 and planes[0].time.tzinfo and "lat" in planes[0]._asdict()
+    for identity in (HEX, CALLSIGN, REGISTRATION):
+        assert identity not in str(planes)
+
+
+def test_an_empty_sky_is_an_empty_list_but_a_dead_source_is_an_error():
+    clock = Clock()
+    assert snapshot(transport=Feed(clock, []), clock=clock, sleep=clock.sleep) == []
+    with pytest.raises(RuntimeError, match="no usable answer"):
+        snapshot(transport=Feed(clock, (500, {})), clock=clock, sleep=clock.sleep)

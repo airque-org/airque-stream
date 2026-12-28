@@ -1,4 +1,4 @@
-"""show(), save() and forward(): live states printed, stored or sent on, without writing a loop.
+"""snapshot(), show(), save() and forward(): live states returned, printed, stored or sent on.
 
 save() and forward() take only sources whose licence allows storing and passing on, which of the
 built-in ones is adsb.lol (ODbL 1.0). All take the airport options of stream().
@@ -8,6 +8,7 @@ from __future__ import annotations
 import csv
 import sys
 import time
+from collections import namedtuple
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -77,6 +78,53 @@ def show(airport: str = "EDDF", minutes: float | None = 2, *, fields: Sequence[s
         print("stopped")
     table(last=True)
     print(f"\n{SOURCES[source]['credit']}")
+
+
+Plane = namedtuple("Plane", "id type aircraft_class surface lat lon height_m height_reference speed_kmh "
+                            "heading climb_ms time")
+
+
+def snapshot(airport: str = "EDDF", *, source: str = "adsb.lol", every: float | None = None, transport=None,
+             clock=time.time, sleep=time.sleep, **options) -> list[Plane]:
+    """The aircraft around an airport right now, as a list you can keep in a variable.
+
+    planes = snapshot("EDDF")
+    for p in planes:
+        print(p.type, p.speed_kmh, p.height_m)
+    table = pandas.DataFrame(planes)
+
+    It takes about 25 seconds with adsb.lol (three requests) and returns one item per aircraft, its
+    newest point. Fields of an item: id (the pseudonym), type, aircraft_class, surface ("air" or
+    "ground"), lat, lon, height_m with height_reference ("GPS" or "baro"), speed_kmh, heading
+    (degrees), climb_ms (metres per second) and time (the airport's). A value the source did not
+    give is None; on the ground there is no height. Nothing is written to disk. `options` are those
+    of stream() (radius_km, lat, lon, timezone).
+    """
+    cfg = airport_config(airport, source=source, every=every, **options)
+    zone, answered = ZoneInfo(cfg.airport.timezone), []
+
+    def status(event) -> None:
+        if event.status == "ok":
+            answered.append(True)
+
+    newest: dict[str, StateV1] = {}
+    states = stream(airport, cfg.source.poll_interval_s * 2.5 / 60, source=source, every=every,
+                    on_status=status, transport=transport, clock=clock, sleep=sleep, **options)
+    for state in states:
+        if state.aircraft_id not in newest or state.t_ms >= newest[state.aircraft_id].t_ms:
+            newest[state.aircraft_id] = state
+    if not newest and not answered:   # an empty list must mean an empty sky
+        raise RuntimeError(f"no usable answer from {source}: try again later")
+
+    def plane(s: StateV1) -> Plane:
+        basis = {"wgs84_ellipsoid": "GPS", "pressure": "baro"}.get(s.height_source_reference)
+        height = None if s.surface == "ground" else s.height_source_m
+        return Plane(s.aircraft_id, s.type_code, s.aircraft_class, s.surface, s.lat_deg, s.lon_deg,
+                     None if height is None else round(height), None if height is None else basis,
+                     None if s.ground_speed_mps is None else round(s.ground_speed_mps * 3.6),
+                     s.heading_deg_true, s.vertical_rate_mps, datetime.fromtimestamp(s.t_ms / 1000, zone))
+
+    return [plane(s) for s in newest.values()]
 
 
 def _check(source: str, options: dict) -> None:
