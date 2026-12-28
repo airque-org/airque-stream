@@ -2,6 +2,7 @@ import gzip
 import io
 import json
 import tarfile
+from math import asin, atan2, cos, degrees, radians, sin
 from pathlib import Path
 
 import pytest
@@ -97,3 +98,16 @@ def test_load_sample_counts_are_fixed():
     assert len({s.segment_id for s in result.states}) == expected["shape"]["segments"]
     flushed = list(synthetic.load(flushes=2))
     assert len(flushed) == 29_530 + 400   # their effect on the output is checked in the recovery test
+
+
+@pytest.mark.parametrize("air_radius_m", [30_000, 60_000, 300_000])
+def test_slice_precut_holds_the_whole_air_fence(air_radius_m):
+    airport = load_config(CONFIGS / "eddf.yaml").airport
+    air = airport.air.model_copy(update={"radius_m": air_radius_m})
+    airport = airport.model_copy(update={"air": air})
+    lat, lon, dlat, dlon = adsblol.precut_box(airport)
+    for bearing in range(0, 360, 5):   # points on the fence itself
+        d, b, p = air_radius_m / 6_371_000, radians(bearing), radians(lat)
+        p2 = asin(sin(p) * cos(d) + cos(p) * sin(d) * cos(b))
+        l2 = atan2(sin(b) * sin(d) * cos(p), cos(d) - sin(p) * sin(p2))
+        assert abs(degrees(p2) - lat) <= dlat and abs(degrees(l2)) <= dlon

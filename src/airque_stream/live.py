@@ -3,6 +3,7 @@ and heartbeats; it knows nothing about Kafka. run_live sends what it yields."""
 from __future__ import annotations
 
 import json
+import os
 import random
 import signal
 import time
@@ -214,7 +215,7 @@ def _describe(error: BaseException) -> str:
     if isinstance(error, SourceError):
         return f"SourceError: {error}"
     where = traceback.extract_tb(error.__traceback__)
-    place = f" at {where[-1].filename.rsplit('/', 1)[-1]}:{where[-1].lineno}" if where else ""
+    place = f" at {os.path.basename(where[-1].filename)}:{where[-1].lineno}" if where else ""
     return type(error).__name__ + place
 
 

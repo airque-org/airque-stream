@@ -14,13 +14,17 @@ import gzip
 import io
 import json
 import tarfile
-from math import cos, radians
+from math import asin, cos, degrees, radians, sin
 from multiprocessing import Pool
 from pathlib import Path
 from typing import Iterator
 
+from ..rules.geofence import reach_m
+
 SOURCE, LICENSE = "adsb.lol", "ODbL-1.0"
-BOX_M = 40_000   # half side of the pre-cut around the air circle centre; the geofence rule follows
+# Half side of the pre-cut around the air circle centre: the fences plus a margin, never less than the
+# minimum. What it leaves out is not counted anywhere, so it must hold both fences whole.
+BOX_MIN_M, BOX_MARGIN_M = 40_000, 10_000
 BATCH = 512
 
 
@@ -44,6 +48,15 @@ class _Parts(io.RawIOBase):
                 return count
             self.file.close()
             self.file = None
+
+
+def precut_box(airport) -> tuple[float, float, float, float]:
+    """(lat, lon, half height, half width) in degrees. The geofence rule follows."""
+    centre, reach = airport.air, reach_m(airport)
+    half, east = max(BOX_MIN_M, reach + BOX_MARGIN_M), cos(radians(centre.lat))
+    # A large circle is widest in longitude poleward of its centre: more than half / east says.
+    widest = degrees(asin(min(1.0, sin(reach / 6_371_000) / east)))
+    return centre.lat, centre.lon, half / 110_540, max(half / (111_320 * east), widest)
 
 
 def parse_trace(data: bytes, box, start_ms: int, end_ms: int) -> list[dict]:
@@ -116,8 +129,7 @@ def cut(pattern: str, airport, start_ms: int, minutes: float, out: str | Path, w
     paths = sorted(glob.glob(pattern))
     if not paths:
         raise FileNotFoundError(f"no input matches {pattern}")
-    centre = airport.air
-    box = (centre.lat, centre.lon, BOX_M / 110_540, BOX_M / (111_320 * cos(radians(centre.lat))))
+    box = precut_box(airport)
     end_ms = start_ms + round(minutes * 60_000)
     records, traces, bad = [], 0, 0
 
