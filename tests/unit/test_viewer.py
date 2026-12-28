@@ -14,7 +14,7 @@ from airque_stream import viewer, watch  # noqa: E402
 KEY_NAME = "AIRQUE_PSEUDONYM_KEY"
 
 
-def run(*answers, minutes=1):
+def run(*answers, minutes=1, **options):
     clock, shown = Clock(), []
     feed = Feed(clock, *answers)
 
@@ -23,7 +23,7 @@ def run(*answers, minutes=1):
         cells = [cell.get_text().get_text() for table in side.tables for cell in table.get_celld().values()]
         shown.append((axes.get_title(), cells, [t.get_text() for t in side.texts]))
 
-    watch("EDDF", minutes, show=show, transport=feed, clock=clock, sleep=clock.sleep)
+    watch("EDDF", minutes, show=show, transport=feed, clock=clock, sleep=clock.sleep, **options)
     return feed, shown
 
 
@@ -70,6 +70,29 @@ def test_every_built_in_airport_has_a_basemap_with_its_credit(icao):
     assert "OpenStreetMap" in found["attribution"] and found["places"]
     assert all(found["layers"][name] for name in viewer.LAYERS)
     assert viewer.load_basemap("ZZZZ") is None and viewer.load_basemap("../x") is None
+
+
+def test_adsb_lol_has_its_own_credit_and_keeps_slow_tracks(monkeypatch, capsys):
+    monkeypatch.delenv(KEY_NAME, raising=False)
+    moving = [[aircraft(lon=8.50 + n * 0.002)] for n in range(20)]
+    feed, shown = run(*moving, minutes=3, source="adsb.lol", every=30)
+    title, cells, _ = shown[-1]
+    assert "adsb.lol contributors" in title and "ODbL" in title and "1 aircraft" in title
+    assert "adsb.fi" not in title + capsys.readouterr().out
+    assert "api.adsb.lol" in str(feed.calls[0]) and len(feed.calls) <= 7
+
+
+def test_options_are_checked_and_shape_the_configuration():
+    slow = viewer.airport_config("EDDF", source="adsb.lol", every=180)
+    assert (slow.source.kind, slow.source.poll_interval_s, slow.rules.max_gap_ms.air) == \
+        ("live-adsblol", 180, 450_000)
+    quick = viewer.airport_config("EDDF")
+    assert (quick.source.poll_interval_s, quick.rules.max_gap_ms.air, quick.source.stale_after_ms) == \
+        (5, 20_000, 30_000)
+    for wrong in ({"source": "opensky"}, {"every": 1}, {"source": "adsb.lol", "every": 5},
+                  {"radius_km": 0}, {"radius_km": 1000}):
+        with pytest.raises(ValueError):
+            viewer.airport_config("EDDF", **wrong)
 
 
 def states(*points):
