@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from math import ceil
 from typing import Callable
 
-from ..rules.geofence import great_circle_m
+from ..rules.geofence import reach_m
 
 TIMEOUT_S, CONNECT_TIMEOUT_S = 10, 5
 MAX_BODY = 8 * 1024 * 1024      # a few thousand aircraft are well below this
@@ -65,9 +65,7 @@ class Poll:
 
 def radius_nm(airport) -> int:
     """The smallest circle round the air fence's centre that covers both fences."""
-    air, ground = airport.air, airport.ground
-    reach = great_circle_m(ground.lon, ground.lat, air.lon, air.lat) + ground.radius_m
-    return ceil(max(air.radius_m, reach) / 1852)
+    return ceil(reach_m(airport) / 1852)
 
 
 def user_agent() -> str:
